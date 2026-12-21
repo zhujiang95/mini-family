@@ -1,0 +1,51 @@
+// ===== 小家庭 · 宿主统一配置与模块注册表 =====
+// 所有模块（同 WebView 同 origin）共享这里的配置；模块自身不再有服务器配置 UI。
+// 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
+window.XJ = {
+  APP: 'mini-family',
+  VERSION: '1.0.0',
+  SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），空 = 相对路径本机模式
+  CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
+
+  // 统一数据中心天气/数据端口见 doc/小家庭APP整合方案.md（server.py 统一版 8090）
+  modules: [
+    { id: 'time-calendar', name: '时光日历', icon: 'assets/icons/time-calendar.png', url: 'modules/time-calendar/index.html' },
+    { id: 'family-tree',   name: '小家族',   icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' }
+  ],
+
+  // 城市预设（天气经纬度；默认济南，可改）
+  CITIES: [
+    { name: '济南', lat: 36.6512, lon: 117.1201 },
+    { name: '太原', lat: 37.8706, lon: 112.5489 },
+    { name: '北京', lat: 39.9042, lon: 116.4074 },
+    { name: '上海', lat: 31.2304, lon: 121.4737 },
+    { name: '广州', lat: 23.1291, lon: 113.2644 },
+    { name: '深圳', lat: 22.5431, lon: 114.0579 },
+    { name: '杭州', lat: 30.2741, lon: 120.1551 },
+    { name: '成都', lat: 30.5728, lon: 104.0668 },
+    { name: '西安', lat: 34.3416, lon: 108.9398 },
+    { name: '武汉', lat: 30.5928, lon: 114.3055 }
+  ],
+
+  getServer() {
+    try { return (localStorage.getItem(this.SERVER_KEY) || '').trim(); } catch (e) { return ''; }
+  },
+
+  setServer(addr) {
+    addr = (addr || '').trim().replace(/\/+$/, '');
+    if (addr && !/^https?:\/\//i.test(addr)) addr = 'http://' + addr;
+    try { localStorage.setItem(this.SERVER_KEY, addr); } catch (e) { /* 忽略 */ }
+  },
+
+  getCity() {
+    try {
+      const c = JSON.parse(localStorage.getItem(this.CITY_KEY));
+      if (c && typeof c.lat === 'number') return c;
+    } catch (e) { /* 忽略 */ }
+    return this.CITIES[0]; // 默认济南
+  },
+
+  setCity(c) {
+    try { localStorage.setItem(this.CITY_KEY, JSON.stringify(c)); } catch (e) { /* 忽略 */ }
+  }
+};
