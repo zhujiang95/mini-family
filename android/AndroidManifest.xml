@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="1"
-    android:versionName="1.0.0">
+    android:versionCode="2"
+    android:versionName="1.0.1">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+
+  <!-- WebView 页面内 fetch（天气/同步）必需，缺失时全部网络请求静默失败 -->
+  <uses-permission android:name="android.permission.INTERNET"/>
 
   <application
       android:label="小家庭"
