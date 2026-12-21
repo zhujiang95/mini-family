@@ -23,8 +23,8 @@ $Assets = Join-Path $Out 'assets\www'
 if (Test-Path $Assets) { Remove-Item $Assets -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Assets | Out-Null
 Copy-Item (Join-Path $Proj 'index.html') $Assets -Force
-# delete-then-copy to avoid css/css, js/js nesting leftovers
-foreach ($d in @('css', 'js')) {
+# delete-then-copy to avoid css/css, js/js nesting leftovers (assets holds dock icons)
+foreach ($d in @('assets', 'css', 'js')) {
   $old = Join-Path $Assets $d
   if (Test-Path $old) { Remove-Item $old -Recurse -Force }
   Copy-Item (Join-Path $Proj $d) "$Assets\$d" -Recurse -Force

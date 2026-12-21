@@ -10,7 +10,7 @@ window.XJ = {
   // 统一数据中心天气/数据端口见 doc/小家庭APP整合方案.md（server.py 统一版 8090）
   modules: [
     { id: 'time-calendar', name: '时光日历', icon: 'assets/icons/time-calendar.png', url: 'modules/time-calendar/index.html' },
-    { id: 'family-tree',   name: '小家族',   icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' }
+    { id: 'family-tree',   name: '族谱',     icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' }
   ],
 
   // 城市预设（天气经纬度；默认济南，可改）
