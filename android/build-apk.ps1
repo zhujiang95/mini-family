@@ -71,7 +71,7 @@ if (!(Test-Path $Keystore)) {
     -storepass xjt123456 -keypass xjt123456 `
     -dname "CN=Xiao Jia Ting" -keyalg RSA -keysize 2048 -validity 10000
 }
-$Apk = Join-Path $Dist 'mini-family-v1.0.0.apk'
+$Apk = Join-Path $Dist 'mini-family-v1.0.1.apk'
 & "$BT\apksigner.bat" sign --ks $Keystore --ks-pass pass:xjt123456 `
     --ks-key-alias xiaojiating --out $Apk $Aligned
 
