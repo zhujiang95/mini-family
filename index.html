@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>小家庭</title>
+  <link rel="stylesheet" href="css/home.css?v=1.0.0">
+</head>
+<body>
+  <div id="app">
+    <!-- 顶部信息区 -->
+    <header id="hero">
+      <div id="date-line">
+        <span id="date-big"></span>
+        <span id="date-week"></span>
+        <button id="btn-settings" class="icon-btn" aria-label="设置">&#9881;</button>
+      </div>
+      <div id="lunar-line"></div>
+    </header>
+
+    <!-- 中部卡片（可滚动） -->
+    <main id="cards">
+      <section id="weather-card" class="card hidden"></section>
+      <section id="almanac-card" class="card">
+        <div class="card-title">今日黄历</div>
+        <div id="almanac-body" class="almanac-grid"></div>
+      </section>
+      <!-- 预留：后续扩展卡片（生日提醒/倒计时等） -->
+      <section id="extra-cards"></section>
+    </main>
+
+    <!-- 底部模块宫格 -->
+    <footer id="dock-wrap">
+      <div id="dock"></div>
+      <div id="version">v<span class="ver-num"></span></div>
+    </footer>
+  </div>
+
+  <!-- 设置弹层（自绘，不用原生 dialog） -->
+  <div id="mask" class="hidden"></div>
+  <div id="settings-sheet" class="hidden">
+    <div class="sheet-title">设置</div>
+    <label class="field">
+      <span class="field-label">NAS 数据中心地址</span>
+      <input id="inp-server" type="text" placeholder="如 http://192.168.31.5:8090，留空=本机模式">
+    </label>
+    <label class="field">
+      <span class="field-label">家庭所在城市（天气用）</span>
+      <select id="sel-city"></select>
+    </label>
+    <div class="sheet-actions">
+      <button id="btn-test" class="btn">测试连接</button>
+      <button id="btn-save" class="btn primary">保存</button>
+      <button id="btn-cancel" class="btn">取消</button>
+    </div>
+    <div id="test-result" class="test-result"></div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="js/lib/lunar.js?v=1.0.0"></script>
+  <script src="js/host.js?v=1.0.0"></script>
+  <script src="js/sync.js?v=1.0.0"></script>
+  <script src="js/weather.js?v=1.0.0"></script>
+  <script src="js/home.js?v=1.0.0"></script>
+</body>
+</html>

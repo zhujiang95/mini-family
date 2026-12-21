@@ -1,0 +1,79 @@
+# One-shot APK build script (aapt + javac + d8 + apksigner, no Gradle needed)
+# Usage: powershell -ExecutionPolicy Bypass -File android\build-apk.ps1
+$ErrorActionPreference = 'Stop'
+
+# Android SDK location (shared workspace SDK)
+$SdkRoot = 'D:\dev\Codes\zhujiang.code\.android-sdk'
+$JavaHome = 'C:\Users\Administrator\AppData\Roaming\Trae CN\User\globalStorage\pleiades.java-extension-pack-jdk\java\21'
+
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path   # android dir
+$Proj = Split-Path -Parent $Root                          # mini-family project root
+$Out = Join-Path $Root 'build'
+$Dist = Join-Path $Proj 'dist'
+$BT = Join-Path $SdkRoot 'build-tools\34.0.0'
+$AndroidJar = Join-Path $SdkRoot 'platforms\android-34\android.jar'
+
+$env:JAVA_HOME = $JavaHome
+$env:PATH = "$JavaHome\bin;$env:PATH"
+
+New-Item -ItemType Directory -Force -Path "$Out\obj", "$Out\dex", $Dist | Out-Null
+
+# 1. Sync web assets into assets/www (host page + js/css + module sources)
+$Assets = Join-Path $Out 'assets\www'
+if (Test-Path $Assets) { Remove-Item $Assets -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $Assets | Out-Null
+Copy-Item (Join-Path $Proj 'index.html') $Assets -Force
+# delete-then-copy to avoid css/css, js/js nesting leftovers
+foreach ($d in @('css', 'js')) {
+  $old = Join-Path $Assets $d
+  if (Test-Path $old) { Remove-Item $old -Recurse -Force }
+  Copy-Item (Join-Path $Proj $d) "$Assets\$d" -Recurse -Force
+}
+# sync modules from sibling projects (module projects are the single source of truth)
+foreach ($m in @('time-calendar', 'family-tree')) {
+  $src = Join-Path (Split-Path -Parent $Proj) "$m"
+  $dst = Join-Path $Assets "modules\$m"
+  if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
+  if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $dst | Out-Null
+  Copy-Item (Join-Path $src 'index.html') $dst -Force
+  foreach ($d in @('css', 'js')) {
+    $sd = Join-Path $src $d
+    if (Test-Path $sd) { Copy-Item $sd "$dst\$d" -Recurse -Force }
+  }
+}
+
+# 2. Compile Java -> class -> dex (JDK 21: --release 8 keeps d8 happy, -parameters avoids null MethodParameters NPE)
+Write-Host "Compiling MainActivity..."
+javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -d "$Out\obj" (Join-Path $Root 'java\com\zhujiang\xiaojiating\MainActivity.java')
+& "$BT\d8.bat" --release --lib $AndroidJar --output "$Out\dex" (Get-ChildItem "$Out\obj" -Recurse -Filter *.class).FullName
+
+# 3. Package manifest + assets -> unsigned APK
+Write-Host "Packaging resources..."
+$Unsigned = Join-Path $Out 'unsigned.apk'
+& "$BT\aapt.exe" package -f -M (Join-Path $Root 'AndroidManifest.xml') `
+    -S (Join-Path $Root 'res') `
+    -I $AndroidJar -A (Join-Path $Out 'assets') -F $Unsigned
+
+# 4. Add classes.dex
+Push-Location "$Out\dex"
+& "$BT\aapt.exe" add $Unsigned classes.dex | Out-Null
+Pop-Location
+
+# 5. Align + sign (keep debug.keystore forever, see doc/工作区开发规范.md 4.2)
+$Aligned = Join-Path $Out 'aligned.apk'
+& "$BT\zipalign.exe" -f 4 $Unsigned $Aligned
+
+$Keystore = Join-Path $Out 'debug.keystore'
+if (!(Test-Path $Keystore)) {
+  Write-Host "Generating signing key..."
+  keytool -genkeypair -keystore $Keystore -alias xiaojiating `
+    -storepass xjt123456 -keypass xjt123456 `
+    -dname "CN=Xiao Jia Ting" -keyalg RSA -keysize 2048 -validity 10000
+}
+$Apk = Join-Path $Dist 'mini-family-v1.0.0.apk'
+& "$BT\apksigner.bat" sign --ks $Keystore --ks-pass pass:xjt123456 `
+    --ks-key-alias xiaojiating --out $Apk $Aligned
+
+Write-Host "=== Build done ==="
+Get-Item $Apk | Select-Object FullName, Length

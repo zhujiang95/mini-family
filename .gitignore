@@ -1,0 +1,10 @@
+# 构建产物
+dist/
+android/build/
+fpk/*.fpk
+
+# fpk 打包同步出来的 www（源码在项目根，勿提交）
+fpk/app/www/
+fpk/app/ui/images/
+fpk/ICON.PNG
+fpk/ICON_256.PNG
