@@ -93,10 +93,94 @@
       const btn = document.createElement('button');
       btn.className = 'dock-item';
       btn.innerHTML =
+        '<span class="dock-ic">' +
         '<img src="' + mod.icon + '?v=' + XJ.VERSION + '" alt="">' +
+        '<span class="dock-badge" id="badge-' + mod.id + '" style="display:none"></span>' +
+        '</span>' +
         '<span class="dock-name">' + esc(mod.name) + '</span>';
       btn.addEventListener('click', () => { location.href = mod.url; });
       dock.appendChild(btn);
+    });
+    refreshBadges();
+  }
+
+  // ---------- 模块角标（读同 origin localStorage，零网络） ----------
+  function readJSON(key, fb) {
+    try {
+      const r = localStorage.getItem(key);
+      return r ? JSON.parse(r) : fb;
+    } catch (e) { return fb; }
+  }
+  function parseD(s) {
+    const p = s.split('-').map(Number);
+    return new Date(p[0], p[1] - 1, p[2]);
+  }
+  function today0() {
+    const n = new Date();
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  }
+  function addMonths(dt, m) {
+    const day = dt.getDate();
+    const out = new Date(dt);
+    out.setMonth(out.getMonth() + m);
+    if (out.getDate() < day) out.setDate(0);
+    return out;
+  }
+
+  // 爱车保养：任一车辆存在「已过期或 7 天/500km 内」的周期项 → 计 1
+  function carCareBadge() {
+    const vehicles = readJSON('cc_vehicles_v1', []);
+    const service = readJSON('cc_service_v1', []);
+    if (!Array.isArray(vehicles) || !vehicles.length) return 0;
+    const today = today0();
+    let n = 0;
+    vehicles.forEach(v => {
+      if (!v || !v.cycles || typeof v.cycles !== 'object') return;
+      const svc = Array.isArray(service) ? service.filter(r => r && r.vehicleId === v.id) : [];
+      let hit = false;
+      for (const name of Object.keys(v.cycles)) {
+        const c = v.cycles[name] || {};
+        const km = +c.km || 0, months = +c.months || 0;
+        if (!km && !months) continue;
+        let last = null;
+        svc.forEach(r => {
+          if (!r || !Array.isArray(r.items)) return;
+          if (!r.items.some(it => it && it.name === name)) return;
+          if (!last || r.date > last.date || (r.date === last.date && (r.odo || 0) >= (last.odo || 0))) last = r;
+        });
+        const baseDate = last ? last.date : (v.boughtDate || null);
+        const baseOdo = last ? (last.odo || 0) : 0;
+        const kmLeft = km ? Math.round(baseOdo + km - (v.odo || 0)) : null;
+        const daysLeft = (months && baseDate) ? Math.round((addMonths(parseD(baseDate), months) - today) / 864e5) : null;
+        if ((kmLeft !== null && kmLeft < 0) || (daysLeft !== null && daysLeft < 0) ||
+            (kmLeft !== null && kmLeft <= 500) || (daysLeft !== null && daysLeft <= 7)) { hit = true; break; }
+      }
+      if (hit) n++;
+    });
+    return n;
+  }
+
+  // 到期管家：未处理 且 已过期或 7 天内到期 → 计 1
+  function expiryBadge() {
+    const items = readJSON('ex_items_v1', []);
+    if (!Array.isArray(items) || !items.length) return 0;
+    const today = today0();
+    let n = 0;
+    items.forEach(it => {
+      if (!it || it.done || !it.end) return;
+      const left = Math.round((parseD(it.end) - today) / 864e5);
+      if (left <= 7) n++;
+    });
+    return n;
+  }
+
+  function refreshBadges() {
+    const map = { 'car-care': carCareBadge(), 'expiry-mgr': expiryBadge() };
+    Object.keys(map).forEach(id => {
+      const el = $('badge-' + id);
+      if (!el) return;
+      if (map[id] > 0) { el.textContent = map[id] > 99 ? '99+' : map[id]; el.style.display = ''; }
+      else el.style.display = 'none';
     });
   }
 
@@ -160,6 +244,11 @@
     $('btn-test').addEventListener('click', testConnection);
     $('mask').addEventListener('click', closeSettings);
     setInterval(renderDate, 60000); // 跨天时刷新日期/农历/黄历
+    // 从模块页返回/切回前台时刷新角标；其他标签页写入 localStorage 时也刷新
+    window.addEventListener('storage', refreshBadges);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadges(); });
+    window.addEventListener('focus', refreshBadges);
+    setInterval(refreshBadges, 60000); // 跨天兜底
   }
 
   document.addEventListener('DOMContentLoaded', init);

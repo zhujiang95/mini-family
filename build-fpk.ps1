@@ -23,7 +23,7 @@ if (Test-Path $AssetsDir) { Remove-Item $AssetsDir -Recurse -Force }
 Copy-Item (Join-Path $Root 'assets') $AssetsDir -Recurse -Force
 
 # 2. Sync module sources from sibling projects (single source of truth)
-foreach ($m in @('time-calendar', 'family-tree')) {
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr')) {
   $src = Join-Path $WsRoot $m
   $dst = Join-Path $Www "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
@@ -67,7 +67,7 @@ if (-not $Produced) { $Produced = Get-ChildItem $Root -Filter *.fpk | Sort-Objec
 if (-not $Produced) { throw "fpk not found after build" }
 
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
-$Target = Join-Path $Dist 'mini-family_v1.0.0.fpk'
+$Target = Join-Path $Dist 'mini-family_v1.1.0.fpk'
 Move-Item $Produced.FullName $Target -Force
 Write-Host "=== Build done ==="
 Get-Item $Target | Select-Object FullName, Length

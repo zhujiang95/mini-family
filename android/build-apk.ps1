@@ -30,7 +30,7 @@ foreach ($d in @('assets', 'css', 'js')) {
   Copy-Item (Join-Path $Proj $d) "$Assets\$d" -Recurse -Force
 }
 # sync modules from sibling projects (module projects are the single source of truth)
-foreach ($m in @('time-calendar', 'family-tree')) {
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr')) {
   $src = Join-Path (Split-Path -Parent $Proj) "$m"
   $dst = Join-Path $Assets "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
@@ -71,7 +71,7 @@ if (!(Test-Path $Keystore)) {
     -storepass xjt123456 -keypass xjt123456 `
     -dname "CN=Xiao Jia Ting" -keyalg RSA -keysize 2048 -validity 10000
 }
-$Apk = Join-Path $Dist 'mini-family-v1.0.1.apk'
+$Apk = Join-Path $Dist 'mini-family-v1.1.0.apk'
 & "$BT\apksigner.bat" sign --ks $Keystore --ks-pass pass:xjt123456 `
     --ks-key-alias xiaojiating --out $Apk $Aligned
 
