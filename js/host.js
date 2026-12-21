@@ -3,14 +3,16 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.0.0',
+  VERSION: '1.1.0',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
 
   // 统一数据中心天气/数据端口见 doc/小家庭APP整合方案.md（server.py 统一版 8090）
   modules: [
     { id: 'time-calendar', name: '时光日历', icon: 'assets/icons/time-calendar.png', url: 'modules/time-calendar/index.html' },
-    { id: 'family-tree',   name: '族谱',     icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' }
+    { id: 'family-tree',   name: '族谱',     icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' },
+    { id: 'car-care',      name: '爱车保养', icon: 'assets/icons/car-care.png',      url: 'modules/car-care/index.html' },
+    { id: 'expiry-mgr',    name: '到期管家', icon: 'assets/icons/expiry-mgr.png',    url: 'modules/expiry-mgr/index.html' }
   ],
 
   // 城市预设（天气经纬度；默认济南，可改）

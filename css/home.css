@@ -73,6 +73,14 @@ body {
 }
 .dock-item:active { background: rgba(196, 85, 47, 0.08); }
 .dock-item img { width: 48px; height: 48px; border-radius: 12px; display: block; }
+.dock-item .dock-ic { position: relative; display: inline-block; }
+.dock-item .dock-badge {
+  position: absolute; top: -6px; right: -10px;
+  min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: #d84a35; color: #fff;
+  font-size: 11px; line-height: 18px; font-weight: 600; text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
 .dock-item .dock-name { font-size: 12px; color: var(--text); }
 #version { text-align: right; font-size: 11px; color: var(--text-muted); margin-top: 6px; }
 
