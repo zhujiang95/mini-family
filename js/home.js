@@ -184,6 +184,141 @@
     });
   }
 
+  // ---------- 倒计时（到期提醒/纪念日/节日/生日） ----------
+  // 数据源：模块 localStorage（模块页打开过、可能含最新改动）+ 主页只读镜像分区
+  // （XJSync 从服务器拉取，未打开过模块的设备也有数据），按 id 去重、本地优先。
+  // 节日用 lunar.js（与时光日历同源）。只展示未来 30 天内（含已过期/今天）。
+  const MIRROR_KEYS = {
+    'exp.items': 'xj_mirror_ex',
+    'cal.anniversary': 'xj_mirror_anniv',
+    'cal.birthday': 'xj_mirror_bd'
+  };
+
+  // 注册只读镜像分区：服务器数据落到主页键，供倒计时零依赖展示
+  Object.keys(MIRROR_KEYS).forEach(name => {
+    const key = MIRROR_KEYS[name];
+    XJSync.register(name, {
+      read: () => ({ ver: '', ts: 0, data: readJSON(key, []) }),
+      write: data => {
+        try { localStorage.setItem(key, JSON.stringify(Array.isArray(data) ? data : [])); } catch (e) { /* 忽略 */ }
+      },
+      isDirty: () => false,
+      setDirty: () => { /* 只读镜像，永不推送 */ },
+      isEmpty: d => !Array.isArray(d) || d.length === 0
+    });
+  });
+
+  // 合并镜像与模块本地数据（同 id 本地优先——模块页内改动最及时）
+  function mergeSource(localKey, mirrorKey) {
+    const map = new Map();
+    (readJSON(mirrorKey, []) || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+    (readJSON(localKey, []) || []).forEach(x => { if (x && x.id) map.set(x.id, x); });
+    return Array.from(map.values());
+  }
+
+  const FEST_WHITELIST = new Set(['元旦', '情人节', '元宵节', '妇女节', '植树节', '愚人节',
+    '清明', '清明节', '劳动节', '青年节', '母亲节', '儿童节', '父亲节', '端午节',
+    '建党节', '七夕节', '建军节', '教师节', '中秋节', '国庆节', '重阳节', '感恩节',
+    '平安夜', '圣诞节', '腊八节', '小年', '北方小年', '南方小年', '除夕', '春节']);
+
+  // 下一次周年日期：阳历 MM-DD（今年/明年），农历 {m,d} 经 lunar.js 换算
+  function nextAnniv(b, today) {
+    const y = today.getFullYear();
+    if (b.solar) {
+      const p = b.solar.split('-').map(Number);
+      let t = new Date(y, p[0] - 1, p[1]);
+      if (t < today) t = new Date(y + 1, p[0] - 1, p[1]);
+      return t;
+    }
+    if (b.lunar) {
+      for (const ly of [y, y + 1]) {
+        try {
+          const s = Lunar.fromYmd(ly, b.lunar.m, b.lunar.d).getSolar();
+          const t = new Date(s.getYear(), s.getMonth() - 1, s.getDay());
+          if (t >= today) return t;
+        } catch (e) { /* 该农历月无此日（如小月三十），跳过 */ }
+      }
+    }
+    return null;
+  }
+
+  function collectCountdown() {
+    const today = today0();
+    const out = [];
+    const push = (days, icon, label, sub) => {
+      if (days === null || days === undefined || isNaN(days)) return;
+      out.push({ days: days, icon: icon, label: label, sub: sub || '' });
+    };
+
+    // 1) 到期提醒 ← 到期管家未处理条目（含已过期，标红）
+    mergeSource('ex_items_v1', MIRROR_KEYS['ex.items']).forEach(it => {
+      if (!it || it.done || !it.end) return;
+      const left = Math.round((parseD(it.end) - today) / 864e5);
+      if (left > 30) return;
+      push(left, '⏳', it.name, it.cat || '');
+    });
+
+    // 2) 纪念日 ← 时光日历
+    mergeSource('calendar-anniversary-v1', MIRROR_KEYS['cal.anniversary']).forEach(b => {
+      if (!b || !b.name) return;
+      const t = nextAnniv(b, today);
+      if (t) push(Math.round((t - today) / 864e5), '❤️', b.name, '纪念日');
+    });
+
+    // 3) 生日 ← 时光日历
+    mergeSource('calendar-birthday-v1', MIRROR_KEYS['cal.birthday']).forEach(b => {
+      if (!b || !b.name) return;
+      const t = nextAnniv(b, today);
+      if (t) push(Math.round((t - today) / 864e5), '🎂', b.name, '生日');
+    });
+
+    // 4) 节日 ← lunar.js 常用节日白名单，未来 30 天
+    if (typeof Solar !== 'undefined') {
+      for (let i = 0; i <= 30; i++) {
+        const d = new Date(today);
+        d.setDate(d.getDate() + i);
+        try {
+          const solar = Solar.fromYmd(d.getFullYear(), d.getMonth() + 1, d.getDate());
+          const lunar = solar.getLunar();
+          const names = solar.getFestivals().concat(lunar.getFestivals());
+          if (lunar.getJieQi() === '清明') names.push('清明');
+          for (const nm of names) {
+            if (FEST_WHITELIST.has(nm)) { push(i, '🎉', nm, '节日'); break; }
+          }
+        } catch (e) { /* 忽略单日计算异常 */ }
+      }
+    }
+
+    out.sort((a, b) => a.days - b.days);
+    return out.slice(0, 8);
+  }
+
+  function daysText(days) {
+    if (days < 0) return '过' + (-days) + '天';
+    if (days === 0) return '今天';
+    if (days === 1) return '明天';
+    return days + '天';
+  }
+
+  function renderCountdown() {
+    const body = $('countdown-body');
+    if (!body) return;
+    const items = collectCountdown();
+    if (!items.length) {
+      body.innerHTML = '<div class="cd-empty">暂无临近的日子</div>';
+      return;
+    }
+    body.innerHTML = items.map(it =>
+      '<div class="cd-item' + (it.days < 0 ? ' over' : (it.days <= 3 ? ' soon' : '')) + '">' +
+      '<span class="cd-ic">' + it.icon + '</span>' +
+      '<span class="cd-name">' + esc(it.label) + (it.sub ? '<em>' + esc(it.sub) + '</em>' : '') + '</span>' +
+      '<span class="cd-days">' + daysText(it.days) + '</span>' +
+      '</div>').join('');
+  }
+
+  // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低）
+  function refreshAll() { refreshBadges(); renderCountdown(); }
+
   // ---------- 设置弹层 ----------
   function openSettings() {
     $('inp-server').value = XJ.getServer();
@@ -238,17 +373,20 @@
     renderAlmanac();
     renderWeather();
     renderDock();
+    renderCountdown();
+    XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
+    XJSync.init();                 // 主页也轮询：未打开过模块的设备同样有数据
     $('btn-settings').addEventListener('click', openSettings);
     $('btn-cancel').addEventListener('click', closeSettings);
     $('btn-save').addEventListener('click', saveSettings);
     $('btn-test').addEventListener('click', testConnection);
     $('mask').addEventListener('click', closeSettings);
     setInterval(renderDate, 60000); // 跨天时刷新日期/农历/黄历
-    // 从模块页返回/切回前台时刷新角标；其他标签页写入 localStorage 时也刷新
-    window.addEventListener('storage', refreshBadges);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadges(); });
-    window.addEventListener('focus', refreshBadges);
-    setInterval(refreshBadges, 60000); // 跨天兜底
+    // 从模块页返回/切回前台时刷新角标与倒计时；其他标签页写入 localStorage 时也刷新
+    window.addEventListener('storage', refreshAll);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAll(); });
+    window.addEventListener('focus', refreshAll);
+    setInterval(refreshAll, 60000); // 跨天兜底
   }
 
   document.addEventListener('DOMContentLoaded', init);

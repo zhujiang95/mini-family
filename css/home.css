@@ -43,6 +43,23 @@ body {
 }
 .card-title { font-size: 13px; color: var(--text-muted); margin-bottom: 8px; }
 
+/* ===== 倒计时卡片 ===== */
+#countdown-body { display: flex; flex-direction: column; gap: 2px; }
+.cd-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 4px; border-radius: 10px; font-size: 14px;
+}
+.cd-item + .cd-item { border-top: 1px solid var(--border); }
+.cd-ic { width: 24px; text-align: center; font-size: 16px; flex: none; }
+.cd-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-name em { font-style: normal; font-size: 12px; color: var(--text-muted); margin-left: 6px; }
+.cd-days { flex: none; font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.cd-item.soon .cd-days { color: var(--zhu); }
+.cd-item.soon .cd-name { color: var(--zhu); }
+.cd-item.over .cd-days { color: var(--ji); }
+.cd-item.over .cd-name { color: var(--ji); }
+.cd-empty { font-size: 13px; color: var(--text-muted); padding: 6px 0; }
+
 /* 天气 */
 #weather-card .wx-main { display: flex; align-items: center; gap: 12px; }
 #weather-card .wx-icon { font-size: 34px; }

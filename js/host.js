@@ -3,9 +3,12 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.1.0',
-  SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），空 = 相对路径本机模式
+  VERSION: '1.1.1',
+  SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
+
+  // 出厂默认数据中心地址（用户家里的飞牛 NAS）；用户在设置里改过/清空后以用户为准
+  DEFAULT_SERVER: 'http://192.168.1.83:8090',
 
   // 统一数据中心天气/数据端口见 doc/小家庭APP整合方案.md（server.py 统一版 8090）
   modules: [
@@ -30,7 +33,11 @@ window.XJ = {
   ],
 
   getServer() {
-    try { return (localStorage.getItem(this.SERVER_KEY) || '').trim(); } catch (e) { return ''; }
+    try {
+      const v = localStorage.getItem(this.SERVER_KEY);
+      if (v === null) return this.DEFAULT_SERVER; // 从未配置过 → 出厂默认
+      return v.trim(); // 用户显式存的值（含空串 = 本机模式）优先
+    } catch (e) { return this.DEFAULT_SERVER; }
   },
 
   setServer(addr) {
