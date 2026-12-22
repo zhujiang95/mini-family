@@ -83,6 +83,46 @@ def migrate_legacy_data():
                 print('legacy migrate failed: %s' % e, flush=True)
     return None
 
+
+def scan_storage_dirs():
+    # 只读扫描各存储空间（<=4 层深），定位所有名为 mini-family 的目录及
+    # 含 data.json 的目录——用于核对飞牛「应用文件」区目录的真实物理路径。
+    hits = []
+    scanned = [0]
+    LIMIT = 30000
+    SKIP = {'@docker', 'docker', '@tmp', 'tmp', '@Recycle', '@recycle', 'node_modules', '.git', '@appshare'}
+
+    def probe(base):
+        for dirpath, dirnames, filenames in os.walk(base):
+            rel = os.path.relpath(dirpath, base)
+            depth = 0 if rel == '.' else rel.count(os.sep) + 1
+            if depth > 4:
+                dirnames[:] = []
+                continue
+            scanned[0] += len(filenames) + 1
+            if scanned[0] > LIMIT or len(hits) >= 40:
+                dirnames[:] = []
+                continue
+            bn = os.path.basename(dirpath)
+            dirnames[:] = [d for d in dirnames if d not in SKIP]
+            if bn == 'mini-family' or 'data.json' in filenames:
+                try:
+                    finfo = {f: os.path.getsize(os.path.join(dirpath, f)) for f in filenames[:20]}
+                except Exception:
+                    finfo = filenames[:20]
+                hits.append({'path': dirpath, 'files': finfo})
+                if bn == 'mini-family':
+                    dirnames[:] = []  # 命中目标目录后不再深入
+
+    for base in ('/vol1', '/vol2', '/vol3', '/vol01', '/vol02', '/vol03'):
+        if os.path.isdir(base):
+            try:
+                probe(base)
+            except Exception as e:
+                hits.append({'path': base, 'err': str(e)})
+    return {'scanned_entries': scanned[0], 'hits': hits}
+
+
 LOCK = threading.Lock()
 WEATHER_LOCK = threading.Lock()
 WEATHER_CACHE = {}   # (lat, lon) -> (ts_ms, payload)
@@ -246,6 +286,10 @@ class Handler(SimpleHTTPRequestHandler):
             # 诊断数据落盘位置（应用文件区找不到 mini-family 目录时核对用）
             with LOCK:
                 secs = load_state().get('sections') or {}
+            scan = None
+            from urllib.parse import urlparse as _uq, parse_qs as _pq
+            if _pq(_uq(self.path).query).get('scan'):
+                scan = scan_storage_dirs()
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
@@ -256,6 +300,7 @@ class Handler(SimpleHTTPRequestHandler):
                 'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
                 'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s)],
                 'sections': len(secs),
+                'scan': scan,
             })
         if path == '/api/weather':
             from urllib.parse import urlparse, parse_qs
