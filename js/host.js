@@ -3,7 +3,7 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.1.4',
+  VERSION: '1.2.2',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
 
