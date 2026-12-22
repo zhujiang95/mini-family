@@ -1,13 +1,14 @@
 #!/bin/bash
 # Xiao Jia Ting start/stop control: server.py hosts static pages + /api/data (seq sections) + /api/migrate + /api/weather
 APPDEST="${TRIM_APPDEST:-/var/apps/mini-family/target}"
-PKGVAR="${TRIM_PKGVAR:-/var/apps/mini-family/var}"
+APPROOT="$(dirname "$APPDEST")"
+SHARE_DIR="$APPROOT/shares/mini-family"   # data-share 声明的用户可见数据目录（应用文件区）
 WWWDIR="$APPDEST/www"
 PORT="${TRIM_SERVICE_PORT:-8090}"
-PID_FILE="$PKGVAR/app.pid"
-LOG_FILE="$PKGVAR/app.log"
+PID_FILE="$SHARE_DIR/app.pid"
+LOG_FILE="$SHARE_DIR/app.log"
 
-mkdir -p "$PKGVAR"
+mkdir -p "$SHARE_DIR"
 
 find_python() {
   if [ -x /var/apps/python312/target/bin/python3 ]; then
