@@ -43,21 +43,22 @@ def _ensure_dir(path):
         return False
 
 
-# 数据目录：优先 data-share 声明的共享目录 shares/mini-family（文件管理器「应用文件」区可见，
-# 用户可直接备份 data.json）；不可写时自动回落 var，保证服务永远能启动。
+# 数据目录：优先 TRIM_PKGVAR（/volN/@appdata/<app>）——实测飞牛文件管理器「应用文件」区
+# 显示的就是 @appdata 目录（data-share 声明让它出现在列表里），数据放这里用户可直接备份；
+# 不可写时回落安装目录 shares/mini-family，保证服务永远能启动。
 SHARE_DIR = os.path.join(APPDEST, 'shares', 'mini-family')
-if _ensure_dir(SHARE_DIR):
-    DATA_ROOT = SHARE_DIR
+if _ensure_dir(PKGVAR):
+    DATA_ROOT = PKGVAR
     DATA_FALLBACK = False
 else:
-    DATA_ROOT = PKGVAR
+    DATA_ROOT = SHARE_DIR
     _ensure_dir(DATA_ROOT)
     DATA_FALLBACK = True
 DATA_FILE = os.path.join(DATA_ROOT, 'data.json')
-# 历史数据路径（v1.1.6 及更早）：var 目录与旧硬编码系统路径；
+# 历史数据路径（v1.1.7 的 shares 与更早的硬编码系统路径）；
 # 启动时发现旧路径有 data.json 而新位置没有则自动搬迁（幂等）。
 MIGRATE_FILES = [
-    os.path.join(PKGVAR, 'data.json'),
+    os.path.join(SHARE_DIR, 'data.json'),
     '/var/apps/mini-family/var/data.json',
 ]
 
