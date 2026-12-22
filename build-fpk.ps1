@@ -67,7 +67,7 @@ if (-not $Produced) { $Produced = Get-ChildItem $Root -Filter *.fpk | Sort-Objec
 if (-not $Produced) { throw "fpk not found after build" }
 
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
-$Target = Join-Path $Dist 'mini-family_v1.1.0.fpk'
+$Target = Join-Path $Dist 'mini-family_v1.1.1.fpk'
 Move-Item $Produced.FullName $Target -Force
 Write-Host "=== Build done ==="
 Get-Item $Target | Select-Object FullName, Length

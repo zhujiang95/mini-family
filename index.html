@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>小家庭</title>
-  <link rel="stylesheet" href="css/home.css?v=1.0.0">
+  <link rel="stylesheet" href="css/home.css?v=1.1.1">
 </head>
 <body>
   <div id="app">
@@ -25,6 +25,11 @@
         <div class="card-title">今日黄历</div>
         <div id="almanac-body" class="almanac-grid"></div>
       </section>
+      <!-- 倒计时（到期提醒/纪念日/节日/生日） -->
+      <section id="countdown-card" class="card">
+        <div class="card-title">倒计时</div>
+        <div id="countdown-body"></div>
+      </section>
       <!-- 预留：后续扩展卡片（生日提醒/倒计时等） -->
       <section id="extra-cards"></section>
     </main>
@@ -42,7 +47,7 @@
     <div class="sheet-title">设置</div>
     <label class="field">
       <span class="field-label">NAS 数据中心地址</span>
-      <input id="inp-server" type="text" placeholder="如 http://192.168.31.5:8090，留空=本机模式">
+      <input id="inp-server" type="text" placeholder="默认 http://192.168.1.83:8090，留空=本机模式">
     </label>
     <label class="field">
       <span class="field-label">家庭所在城市（天气用）</span>
@@ -58,10 +63,10 @@
 
   <div id="toast" class="hidden"></div>
 
-  <script src="js/lib/lunar.js?v=1.0.0"></script>
-  <script src="js/host.js?v=1.0.0"></script>
-  <script src="js/sync.js?v=1.0.0"></script>
-  <script src="js/weather.js?v=1.0.0"></script>
-  <script src="js/home.js?v=1.0.0"></script>
+  <script src="js/lib/lunar.js?v=1.1.1"></script>
+  <script src="js/host.js?v=1.1.1"></script>
+  <script src="js/sync.js?v=1.1.1"></script>
+  <script src="js/weather.js?v=1.1.1"></script>
+  <script src="js/home.js?v=1.1.1"></script>
 </body>
 </html>
