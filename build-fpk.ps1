@@ -23,7 +23,7 @@ if (Test-Path $AssetsDir) { Remove-Item $AssetsDir -Recurse -Force }
 Copy-Item (Join-Path $Root 'assets') $AssetsDir -Recurse -Force
 
 # 2. Sync module sources from sibling projects (single source of truth)
-foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr')) {
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo')) {
   $src = Join-Path $WsRoot $m
   $dst = Join-Path $Www "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
