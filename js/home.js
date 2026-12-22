@@ -276,8 +276,20 @@
     return n;
   }
 
+  // 备忘待办：全部清单中未完成条目数
+  function memoBadge() {
+    const lists = readJSON('mt_lists_v1', []);
+    if (!Array.isArray(lists)) return 0;
+    let n = 0;
+    lists.forEach(l => {
+      if (!l || !Array.isArray(l.items)) return;
+      l.items.forEach(it => { if (it && !it.done) n++; });
+    });
+    return n;
+  }
+
   function refreshBadges() {
-    const map = { 'car-care': carCareBadge(), 'expiry-mgr': expiryBadge() };
+    const map = { 'car-care': carCareBadge(), 'expiry-mgr': expiryBadge(), 'memo-todo': memoBadge() };
     Object.keys(map).forEach(id => {
       const el = $('badge-' + id);
       if (!el) return;
