@@ -67,7 +67,8 @@ if (-not $Produced) { $Produced = Get-ChildItem $Root -Filter *.fpk | Sort-Objec
 if (-not $Produced) { throw "fpk not found after build" }
 
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
-$Target = Join-Path $Dist 'mini-family_v1.1.1.fpk'
+$Ver = ((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -match '^version=(.+?)\s*$' }) -replace '^version=', '')
+$Target = Join-Path $Dist ('mini-family_v' + $Ver + '.fpk')
 Move-Item $Produced.FullName $Target -Force
 Write-Host "=== Build done ==="
 Get-Item $Target | Select-Object FullName, Length

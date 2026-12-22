@@ -71,7 +71,9 @@ if (!(Test-Path $Keystore)) {
     -storepass xjt123456 -keypass xjt123456 `
     -dname "CN=Xiao Jia Ting" -keyalg RSA -keysize 2048 -validity 10000
 }
-$Apk = Join-Path $Dist 'mini-family-v1.1.1.apk'
+$Manifest = Get-Content (Join-Path $Proj 'android\AndroidManifest.xml') -Raw
+$VerName = if ($Manifest -match 'android:versionName="([^"]+)"') { $Matches[1] } else { '1.0.0' }
+$Apk = Join-Path $Dist ('mini-family-v' + $VerName + '.apk')
 & "$BT\apksigner.bat" sign --ks $Keystore --ks-pass pass:xjt123456 `
     --ks-key-alias xiaojiating --out $Apk $Aligned
 

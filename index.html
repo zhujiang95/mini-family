@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>小家庭</title>
-  <link rel="stylesheet" href="css/home.css?v=1.1.1">
+  <link rel="stylesheet" href="css/home.css?v=1.1.2">
 </head>
 <body>
   <div id="app">
@@ -15,12 +15,14 @@
         <span id="date-week"></span>
         <button id="btn-settings" class="icon-btn" aria-label="设置">&#9881;</button>
       </div>
-      <div id="lunar-line"></div>
+      <div id="lunar-line">
+        <span id="lunar-txt"></span>
+        <span id="date-wx" class="date-wx hidden"></span><!-- 天气并入日期区，失败静默隐藏 -->
+      </div>
     </header>
 
     <!-- 中部卡片（可滚动） -->
     <main id="cards">
-      <section id="weather-card" class="card hidden"></section>
       <section id="almanac-card" class="card">
         <div class="card-title">今日黄历</div>
         <div id="almanac-body" class="almanac-grid"></div>
@@ -36,6 +38,10 @@
 
     <!-- 底部模块宫格 -->
     <footer id="dock-wrap">
+      <div id="dock-bar" class="hidden">
+        <span>长按图标可拖动排序</span>
+        <button id="btn-dock-done">完成</button>
+      </div>
       <div id="dock"></div>
       <div id="version">v<span class="ver-num"></span></div>
     </footer>
@@ -63,10 +69,10 @@
 
   <div id="toast" class="hidden"></div>
 
-  <script src="js/lib/lunar.js?v=1.1.1"></script>
-  <script src="js/host.js?v=1.1.1"></script>
-  <script src="js/sync.js?v=1.1.1"></script>
-  <script src="js/weather.js?v=1.1.1"></script>
-  <script src="js/home.js?v=1.1.1"></script>
+  <script src="js/lib/lunar.js?v=1.1.2"></script>
+  <script src="js/host.js?v=1.1.2"></script>
+  <script src="js/sync.js?v=1.1.2"></script>
+  <script src="js/weather.js?v=1.1.2"></script>
+  <script src="js/home.js?v=1.1.2"></script>
 </body>
 </html>

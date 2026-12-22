@@ -1,7 +1,7 @@
 // ===== 小家庭 · 主页天气（两级降级，全部静默失败） =====
 // 1) 配置了 NAS → 走 http://NAS:8090/api/weather（统一出口，NAS 侧缓存 30 分钟）
 // 2) NAS 不可达/未配置 → 直连 Open-Meteo（HTTPS、免费无 key、允许跨域）
-// 3) 都失败 → 回调 ok=false，主页隐藏天气卡
+// 3) 都失败 → 回调 ok=false，主页隐藏天气角标
 // 两级返回统一为原始 {code,temp,tmax,tmin}，在本地组装中文文案与图标。
 window.XJWeather = {
   CACHE_KEY: 'xj_weather_cache', // 本地缓存 10 分钟，减少直连请求
