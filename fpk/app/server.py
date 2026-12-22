@@ -22,32 +22,43 @@ import urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 APPDEST = os.environ.get('TRIM_APPDEST', '/var/apps/mini-family/target')
+APPROOT = os.path.dirname(APPDEST)  # 应用安装根目录（target/var/shares 的上级）
 PKGVAR = os.environ.get('TRIM_PKGVAR', '/var/apps/mini-family/var')
 WWWDIR = os.environ.get('TRIM_WWW') or os.path.join(APPDEST, 'www')
-DATA_FILE = os.path.join(PKGVAR, 'data.json')
+# 数据落盘到 data-share 声明的共享目录（config/resource: shares/mini-family），
+# 飞牛文件管理器「应用文件」区可见，用户可直接备份 data.json。
+SHARE_DIR = os.path.join(APPROOT, 'shares', 'mini-family')
+DATA_FILE = os.path.join(SHARE_DIR, 'data.json')
 PORT = int(os.environ.get('TRIM_SERVICE_PORT') or (sys.argv[1] if len(sys.argv) > 1 else 8090))
 MAX_BODY = 64 * 1024 * 1024  # 请求体上限 64MB（小家族含照片 dataURL，整包同步体积较大）
 APP = 'mini-family'
-# 旧版回落路径（TRIM_PKGVAR 未注入时数据会写到这里，文件管理器「应用文件」看不到）；
-# 启动时若发现旧路径有 data.json 而当前 PKGVAR 没有，自动搬迁。
-LEGACY_VAR = '/var/apps/mini-family/var'
+# 历史数据路径（v1.1.5 及更早）：@appdata 区 var 与旧硬编码系统路径；
+# 启动时发现旧路径有 data.json 而新位置没有则自动搬迁（幂等）。
+MIGRATE_FILES = [
+    os.path.join(PKGVAR, 'data.json'),
+    '/var/apps/mini-family/var/data.json',
+]
 
 
 def migrate_legacy_data():
-    # 同一路径无需迁移；旧文件不存在或新文件已存在均跳过（幂等）
-    if os.path.abspath(PKGVAR) == os.path.abspath(LEGACY_VAR):
+    # 新位置已有数据则不动；否则把找到的第一个旧文件搬过来
+    if os.path.exists(DATA_FILE):
         return None
-    src = os.path.join(LEGACY_VAR, 'data.json')
-    if not os.path.exists(src) or os.path.exists(DATA_FILE):
-        return None
-    os.makedirs(PKGVAR, exist_ok=True)
-    try:
-        shutil.move(src, DATA_FILE)
-        print('migrated legacy data %s -> %s' % (src, DATA_FILE), flush=True)
-        return src
-    except Exception as e:
-        print('legacy migrate failed: %s' % e, flush=True)
-        return None
+    os.makedirs(SHARE_DIR, exist_ok=True)
+    seen = set()
+    for src in MIGRATE_FILES:
+        key = os.path.abspath(src)
+        if key == os.path.abspath(DATA_FILE) or key in seen:
+            continue
+        seen.add(key)
+        if os.path.exists(src):
+            try:
+                shutil.move(src, DATA_FILE)
+                print('migrated legacy data %s -> %s' % (src, DATA_FILE), flush=True)
+                return src
+            except Exception as e:
+                print('legacy migrate failed: %s' % e, flush=True)
+    return None
 
 LOCK = threading.Lock()
 WEATHER_LOCK = threading.Lock()
@@ -92,7 +103,7 @@ def load_state():
 
 
 def save_state(state):
-    os.makedirs(PKGVAR, exist_ok=True)
+    os.makedirs(SHARE_DIR, exist_ok=True)
     tmp = DATA_FILE + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(state, f, ensure_ascii=False)
@@ -216,11 +227,11 @@ class Handler(SimpleHTTPRequestHandler):
                 'ok': True, 'app': APP, 'port': PORT,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
-                'pkgvar_effective': PKGVAR, 'data_file': DATA_FILE,
+                'approot': APPROOT, 'share_dir': SHARE_DIR,
+                'data_file': DATA_FILE,
                 'data_exists': os.path.exists(DATA_FILE),
                 'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
-                'legacy_var': LEGACY_VAR,
-                'legacy_data_exists': os.path.exists(os.path.join(LEGACY_VAR, 'data.json')),
+                'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s)],
                 'sections': len(secs),
             })
         if path == '/api/weather':
@@ -279,7 +290,6 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    os.makedirs(PKGVAR, exist_ok=True)
     migrate_legacy_data()
     httpd = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
     print('serving %s on port %d, data file: %s' % (WWWDIR, PORT, DATA_FILE), flush=True)
