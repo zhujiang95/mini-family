@@ -14,6 +14,7 @@
 #   返回 {ok, code, temp, tmax, tmin}，中文现象文案由客户端映射。
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -27,6 +28,26 @@ DATA_FILE = os.path.join(PKGVAR, 'data.json')
 PORT = int(os.environ.get('TRIM_SERVICE_PORT') or (sys.argv[1] if len(sys.argv) > 1 else 8090))
 MAX_BODY = 64 * 1024 * 1024  # 请求体上限 64MB（小家族含照片 dataURL，整包同步体积较大）
 APP = 'mini-family'
+# 旧版回落路径（TRIM_PKGVAR 未注入时数据会写到这里，文件管理器「应用文件」看不到）；
+# 启动时若发现旧路径有 data.json 而当前 PKGVAR 没有，自动搬迁。
+LEGACY_VAR = '/var/apps/mini-family/var'
+
+
+def migrate_legacy_data():
+    # 同一路径无需迁移；旧文件不存在或新文件已存在均跳过（幂等）
+    if os.path.abspath(PKGVAR) == os.path.abspath(LEGACY_VAR):
+        return None
+    src = os.path.join(LEGACY_VAR, 'data.json')
+    if not os.path.exists(src) or os.path.exists(DATA_FILE):
+        return None
+    os.makedirs(PKGVAR, exist_ok=True)
+    try:
+        shutil.move(src, DATA_FILE)
+        print('migrated legacy data %s -> %s' % (src, DATA_FILE), flush=True)
+        return src
+    except Exception as e:
+        print('legacy migrate failed: %s' % e, flush=True)
+        return None
 
 LOCK = threading.Lock()
 WEATHER_LOCK = threading.Lock()
@@ -187,6 +208,21 @@ class Handler(SimpleHTTPRequestHandler):
             with LOCK:
                 state = load_state()
             return self.send_json(200, state)
+        if path == '/api/debug':
+            # 诊断数据落盘位置（应用文件区找不到 mini-family 目录时核对用）
+            with LOCK:
+                secs = load_state().get('sections') or {}
+            return self.send_json(200, {
+                'ok': True, 'app': APP, 'port': PORT,
+                'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
+                'trim_appdest': os.environ.get('TRIM_APPDEST'),
+                'pkgvar_effective': PKGVAR, 'data_file': DATA_FILE,
+                'data_exists': os.path.exists(DATA_FILE),
+                'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
+                'legacy_var': LEGACY_VAR,
+                'legacy_data_exists': os.path.exists(os.path.join(LEGACY_VAR, 'data.json')),
+                'sections': len(secs),
+            })
         if path == '/api/weather':
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
@@ -244,6 +280,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     os.makedirs(PKGVAR, exist_ok=True)
+    migrate_legacy_data()
     httpd = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
     print('serving %s on port %d, data file: %s' % (WWWDIR, PORT, DATA_FILE), flush=True)
     httpd.serve_forever()
