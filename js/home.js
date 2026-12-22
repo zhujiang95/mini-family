@@ -79,7 +79,8 @@
       chip.innerHTML =
         '<span class="wx-icon">' + (data.icon || '') + '</span>' +
         '<span>' + esc(data.text || '') + '</span>' +
-        '<span class="wx-temp">' + esc(data.temp || '') + '</span>';
+        '<span class="wx-temp">' + esc(data.temp || '') + '</span>' +
+        (data.city ? '<span class="wx-city"> · ' + esc(data.city) + '</span>' : '');
     });
   }
 
