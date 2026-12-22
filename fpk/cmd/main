@@ -1,14 +1,19 @@
 #!/bin/bash
 # Xiao Jia Ting start/stop control: server.py hosts static pages + /api/data (seq sections) + /api/migrate + /api/weather
-APPDEST="${TRIM_APPDEST:-/var/apps/mini-family/target}"
-APPROOT="$(dirname "$APPDEST")"
-SHARE_DIR="$APPROOT/shares/mini-family"   # data-share 声明的用户可见数据目录（应用文件区）
+APPDEST="${TRIM_APPDEST:-/var/apps/mini-family}"
+# 实测 TRIM_APPDEST 为安装根（不带 target）；shares 为 data-share 声明的用户可见数据目录
+SHARE_DIR="$APPDEST/shares/mini-family"
 WWWDIR="$APPDEST/www"
 PORT="${TRIM_SERVICE_PORT:-8090}"
+
+mkdir -p "$SHARE_DIR" 2>/dev/null || true
+if [ ! -w "$SHARE_DIR" ]; then
+  # 共享目录不可写时回落 var，保证服务能启动
+  SHARE_DIR="${TRIM_PKGVAR:-/var/apps/mini-family/var}"
+  mkdir -p "$SHARE_DIR" 2>/dev/null || true
+fi
 PID_FILE="$SHARE_DIR/app.pid"
 LOG_FILE="$SHARE_DIR/app.log"
-
-mkdir -p "$SHARE_DIR"
 
 find_python() {
   if [ -x /var/apps/python312/target/bin/python3 ]; then

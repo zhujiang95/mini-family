@@ -21,18 +21,40 @@ import time
 import urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
-APPDEST = os.environ.get('TRIM_APPDEST', '/var/apps/mini-family/target')
-APPROOT = os.path.dirname(APPDEST)  # 应用安装根目录（target/var/shares 的上级）
+APPDEST = os.environ.get('TRIM_APPDEST', '/var/apps/mini-family')
+# ⚠️ 实测飞牛注入的 TRIM_APPDEST 是安装根（如 /vol1/@appcenter/mini-family），不带 target 层
 PKGVAR = os.environ.get('TRIM_PKGVAR', '/var/apps/mini-family/var')
 WWWDIR = os.environ.get('TRIM_WWW') or os.path.join(APPDEST, 'www')
-# 数据落盘到 data-share 声明的共享目录（config/resource: shares/mini-family），
-# 飞牛文件管理器「应用文件」区可见，用户可直接备份 data.json。
-SHARE_DIR = os.path.join(APPROOT, 'shares', 'mini-family')
-DATA_FILE = os.path.join(SHARE_DIR, 'data.json')
 PORT = int(os.environ.get('TRIM_SERVICE_PORT') or (sys.argv[1] if len(sys.argv) > 1 else 8090))
 MAX_BODY = 64 * 1024 * 1024  # 请求体上限 64MB（小家族含照片 dataURL，整包同步体积较大）
 APP = 'mini-family'
-# 历史数据路径（v1.1.5 及更早）：@appdata 区 var 与旧硬编码系统路径；
+
+
+def _ensure_dir(path):
+    # 目录可创建且可读写返回 True（试写探针文件验证真实权限）
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, '.probe')
+        with open(probe, 'w') as f:
+            f.write('ok')
+        os.remove(probe)
+        return True
+    except Exception:
+        return False
+
+
+# 数据目录：优先 data-share 声明的共享目录 shares/mini-family（文件管理器「应用文件」区可见，
+# 用户可直接备份 data.json）；不可写时自动回落 var，保证服务永远能启动。
+SHARE_DIR = os.path.join(APPDEST, 'shares', 'mini-family')
+if _ensure_dir(SHARE_DIR):
+    DATA_ROOT = SHARE_DIR
+    DATA_FALLBACK = False
+else:
+    DATA_ROOT = PKGVAR
+    _ensure_dir(DATA_ROOT)
+    DATA_FALLBACK = True
+DATA_FILE = os.path.join(DATA_ROOT, 'data.json')
+# 历史数据路径（v1.1.6 及更早）：var 目录与旧硬编码系统路径；
 # 启动时发现旧路径有 data.json 而新位置没有则自动搬迁（幂等）。
 MIGRATE_FILES = [
     os.path.join(PKGVAR, 'data.json'),
@@ -44,7 +66,7 @@ def migrate_legacy_data():
     # 新位置已有数据则不动；否则把找到的第一个旧文件搬过来
     if os.path.exists(DATA_FILE):
         return None
-    os.makedirs(SHARE_DIR, exist_ok=True)
+    os.makedirs(DATA_ROOT, exist_ok=True)
     seen = set()
     for src in MIGRATE_FILES:
         key = os.path.abspath(src)
@@ -103,7 +125,7 @@ def load_state():
 
 
 def save_state(state):
-    os.makedirs(SHARE_DIR, exist_ok=True)
+    os.makedirs(DATA_ROOT, exist_ok=True)
     tmp = DATA_FILE + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(state, f, ensure_ascii=False)
@@ -227,8 +249,8 @@ class Handler(SimpleHTTPRequestHandler):
                 'ok': True, 'app': APP, 'port': PORT,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
-                'approot': APPROOT, 'share_dir': SHARE_DIR,
-                'data_file': DATA_FILE,
+                'share_dir': SHARE_DIR, 'share_usable': not DATA_FALLBACK,
+                'data_root': DATA_ROOT, 'data_file': DATA_FILE,
                 'data_exists': os.path.exists(DATA_FILE),
                 'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
                 'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s)],
