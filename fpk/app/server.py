@@ -292,6 +292,7 @@ class Handler(SimpleHTTPRequestHandler):
                 scan = scan_storage_dirs()
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
+                'version': '1.1.10', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'share_dir': SHARE_DIR, 'share_usable': not DATA_FALLBACK,
