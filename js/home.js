@@ -438,6 +438,8 @@
     $('inp-server').value = XJ.getServer();
     fillCitySelect(XJ.getCity().name);
     $('test-result').textContent = '';
+    $('bk-status').textContent = '';
+    resetImportBtn();
     $('mask').classList.remove('hidden');
     $('settings-sheet').classList.remove('hidden');
   }
@@ -480,6 +482,86 @@
     });
   }
 
+  // ---------- 数据备份（设置弹层内，走 NAS 数据中心 API） ----------
+  let pendingImport = null; // 已解析待确认的备份数据
+
+  function apiBase() {
+    const s = (XJ.getServer() || '').replace(/\/+$/, '');
+    if (!s) { toast('请先填写 NAS 地址并保存'); return ''; }
+    return s;
+  }
+
+  function exportBackup() {
+    const base = apiBase();
+    if (!base) return;
+    $('bk-status').textContent = '正在导出…';
+    fetch(base + '/api/data').then(r => r.json()).then(j => {
+      const n = Object.keys((j && j.sections) || {}).length;
+      if (!n) throw new Error('服务器没有数据');
+      const blob = new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'mini-family-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      $('bk-status').textContent = '已导出 ' + n + ' 个分区到下载文件';
+    }).catch(e => { $('bk-status').textContent = '导出失败：' + e.message; });
+  }
+
+  function pickBackupFile() {
+    if (pendingImport) { confirmImport(); return; } // 按钮第二击：执行导入
+    $('inp-backup').value = '';
+    $('inp-backup').click();
+  }
+
+  function onBackupFile(e) {
+    const f = e.target.files[0];
+    if (!f) return;
+    const fr = new FileReader();
+    fr.onload = () => {
+      try {
+        const j = JSON.parse(fr.result);
+        const keys = Object.keys(j.sections || {});
+        if (!keys.length) throw new Error('文件里没有 sections 数据');
+        pendingImport = j;
+        $('bk-status').textContent = '已读取 ' + keys.length + ' 个分区（' + keys.join('、') + '），点「确认导入」写入 NAS';
+        const btn = $('btn-import');
+        btn.textContent = '确认导入';
+        btn.classList.add('primary');
+      } catch (err) {
+        pendingImport = null;
+        $('bk-status').textContent = '解析失败：' + err.message;
+      }
+    };
+    fr.readAsText(f);
+  }
+
+  function confirmImport() {
+    const base = apiBase();
+    if (!base) { resetImportBtn(); return; }
+    $('bk-status').textContent = '导入中…';
+    fetch(base + '/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' }, // text/plain 免 CORS 预检
+      body: JSON.stringify(pendingImport)
+    }).then(r => r.json()).then(j => {
+      if (j && j.ok) {
+        $('bk-status').textContent = '导入成功，各端将在 15 秒内自动同步';
+        toast('导入成功');
+      } else {
+        $('bk-status').textContent = '导入失败：' + ((j && j.err) || '未知错误');
+      }
+    }).catch(e => { $('bk-status').textContent = '导入失败：' + e.message; })
+      .finally(resetImportBtn);
+  }
+
+  function resetImportBtn() {
+    pendingImport = null;
+    const btn = $('btn-import');
+    btn.textContent = '导入备份';
+    btn.classList.remove('primary');
+  }
+
   // ---------- 初始化 ----------
   function init() {
     document.querySelectorAll('.ver-num').forEach(el => { el.textContent = XJ.VERSION; });
@@ -494,6 +576,9 @@
     $('btn-cancel').addEventListener('click', closeSettings);
     $('btn-save').addEventListener('click', saveSettings);
     $('btn-test').addEventListener('click', testConnection);
+    $('btn-export').addEventListener('click', exportBackup);
+    $('btn-import').addEventListener('click', pickBackupFile);
+    $('inp-backup').addEventListener('change', onBackupFile);
     $('mask').addEventListener('click', closeSettings);
     setInterval(renderDate, 60000); // 跨天时刷新日期/农历/黄历
     // 从模块页返回/切回前台时刷新角标与倒计时；其他标签页写入 localStorage 时也刷新

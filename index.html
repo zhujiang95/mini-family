@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>小家庭</title>
-  <link rel="stylesheet" href="css/home.css?v=1.1.4">
+  <link rel="stylesheet" href="css/home.css?v=1.2.2">
 </head>
 <body>
   <div id="app">
@@ -59,20 +59,27 @@
       <span class="field-label">家庭所在城市（天气用）</span>
       <select id="sel-city"></select>
     </label>
+    <div class="bk-divider">数据备份（对 NAS 数据中心）</div>
+    <div class="bk-row">
+      <button id="btn-export" class="btn">导出备份</button>
+      <button id="btn-import" class="btn">导入备份</button>
+      <input id="inp-backup" type="file" accept=".json,application/json" class="hidden">
+    </div>
     <div class="sheet-actions">
       <button id="btn-test" class="btn">测试连接</button>
       <button id="btn-save" class="btn primary">保存</button>
       <button id="btn-cancel" class="btn">取消</button>
     </div>
     <div id="test-result" class="test-result"></div>
+    <div id="bk-status" class="test-result"></div>
   </div>
 
   <div id="toast" class="hidden"></div>
 
-  <script src="js/lib/lunar.js?v=1.1.4"></script>
-  <script src="js/host.js?v=1.1.4"></script>
-  <script src="js/sync.js?v=1.1.4"></script>
-  <script src="js/weather.js?v=1.1.4"></script>
-  <script src="js/home.js?v=1.1.4"></script>
+  <script src="js/lib/lunar.js?v=1.2.2"></script>
+  <script src="js/host.js?v=1.2.2"></script>
+  <script src="js/sync.js?v=1.2.2"></script>
+  <script src="js/weather.js?v=1.2.2"></script>
+  <script src="js/home.js?v=1.2.2"></script>
 </body>
 </html>
