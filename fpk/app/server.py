@@ -43,22 +43,32 @@ def _ensure_dir(path):
         return False
 
 
-# 数据目录：优先 TRIM_PKGVAR（/volN/@appdata/<app>）——实测飞牛文件管理器「应用文件」区
-# 显示的就是 @appdata 目录（data-share 声明让它出现在列表里），数据放这里用户可直接备份；
-# 不可写时回落安装目录 shares/mini-family，保证服务永远能启动。
-SHARE_DIR = os.path.join(APPDEST, 'shares', 'mini-family')
-if _ensure_dir(PKGVAR):
-    DATA_ROOT = PKGVAR
-    DATA_FALLBACK = False
-else:
-    DATA_ROOT = SHARE_DIR
+# 数据目录：探测式择优（v1.2.0）。实测飞牛文件管理器「应用文件」区的物理基址是
+# /volN/@appshare/<app>（data-share 声明创建，目录名=appname），规范文档写的 @appdata
+# 与实际不符。按下列优先级逐个做写探针，选第一个可写的；全部失败回落 /tmp 保证启动。
+# 探测明细记入 DATA_ROOT_DETAIL，/api/debug 可查。
+APPSHARE_DIR = '/vol1/@appshare/' + APP  # 「应用文件」区目录（用户可直接备份）
+SHARE_DIR = os.path.join(APPDEST, 'shares', 'mini-family')  # 安装目录兜底（必可写）
+DATA_CANDIDATES = [
+    ('appshare', APPSHARE_DIR),
+    ('pkgvar', PKGVAR),
+    ('appdest-shares', SHARE_DIR),
+    ('legacy-var', '/var/apps/mini-family/var'),
+]
+DATA_ROOT_DETAIL = []
+DATA_ROOT = None
+for _name, _dir in DATA_CANDIDATES:
+    _ok = _ensure_dir(_dir)
+    DATA_ROOT_DETAIL.append({'name': _name, 'path': _dir, 'writable': _ok})
+    if _ok and DATA_ROOT is None:
+        DATA_ROOT = _dir
+if DATA_ROOT is None:
+    DATA_ROOT = '/tmp/mini-family-data'
     _ensure_dir(DATA_ROOT)
-    DATA_FALLBACK = True
+    DATA_ROOT_DETAIL.append({'name': 'tmp', 'path': DATA_ROOT, 'writable': True})
 DATA_FILE = os.path.join(DATA_ROOT, 'data.json')
-# 历史数据路径（v1.1.7 的 shares 与更早的硬编码系统路径）；
-# 启动时发现旧路径有 data.json 而新位置没有则自动搬迁（幂等）。
-MIGRATE_FILES = [
-    os.path.join(SHARE_DIR, 'data.json'),
+# 历史数据路径：启动时发现候选位置里有 data.json 而选定位置没有则自动搬迁（幂等）。
+MIGRATE_FILES = [os.path.join(d, 'data.json') for _, d in DATA_CANDIDATES] + [
     '/var/apps/mini-family/var/data.json',
 ]
 
@@ -90,7 +100,7 @@ def scan_storage_dirs():
     hits = []
     scanned = [0]
     LIMIT = 30000
-    SKIP = {'@docker', 'docker', '@tmp', 'tmp', '@Recycle', '@recycle', 'node_modules', '.git', '@appshare'}
+    SKIP = {'@docker', 'docker', '@tmp', 'tmp', '@Recycle', '@recycle', 'node_modules', '.git'}
 
     def probe(base):
         for dirpath, dirnames, filenames in os.walk(base):
@@ -292,14 +302,15 @@ class Handler(SimpleHTTPRequestHandler):
                 scan = scan_storage_dirs()
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '1.1.10', 'req_path': self.path,
+                'version': '1.2.0', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
-                'share_dir': SHARE_DIR, 'share_usable': not DATA_FALLBACK,
+                'appshare_dir': APPSHARE_DIR,
                 'data_root': DATA_ROOT, 'data_file': DATA_FILE,
+                'data_root_detail': DATA_ROOT_DETAIL,
                 'data_exists': os.path.exists(DATA_FILE),
                 'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
-                'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s)],
+                'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s) and os.path.abspath(s) != os.path.abspath(DATA_FILE)],
                 'sections': len(secs),
                 'scan': scan,
             })

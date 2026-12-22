@@ -1,21 +1,28 @@
 #!/bin/bash
 # Xiao Jia Ting start/stop control: server.py hosts static pages + /api/data (seq sections) + /api/migrate + /api/weather
 APPDEST="${TRIM_APPDEST:-/var/apps/mini-family}"
-# 日志/PID 优先放 TRIM_PKGVAR（/volN/@appdata/<app>，文件管理器「应用文件」区显示的目录，
-# 用户可直接查看 app.log / 备份数据）；不可写时回落安装目录 shares/mini-family
+# 日志/PID 优先放 /volN/@appshare/<app>（v1.2.0 实测：飞牛「应用文件」区的物理基址是
+# @appshare，用户可在文件管理器直接查看 app.log）；不可写时依次回落 @appdata、安装目录
+APPSHARE="/vol1/@appshare/mini-family"
 PKGVAR="${TRIM_PKGVAR:-/vol1/@appdata/mini-family}"
 SHARE_DIR="$APPDEST/shares/mini-family"
 WWWDIR="$APPDEST/www"
 PORT="${TRIM_SERVICE_PORT:-8090}"
 
-mkdir -p "$PKGVAR" 2>/dev/null || true
-if [ ! -w "$PKGVAR" ]; then
-  # var 目录不可写时回落 shares，保证服务能启动
-  PKGVAR="$SHARE_DIR"
-  mkdir -p "$PKGVAR" 2>/dev/null || true
+DATA_DIR=""
+if mkdir -p "$APPSHARE" 2>/dev/null && [ -w "$APPSHARE" ]; then
+  DATA_DIR="$APPSHARE"
+elif mkdir -p "$PKGVAR" 2>/dev/null && [ -w "$PKGVAR" ]; then
+  DATA_DIR="$PKGVAR"
+else
+  mkdir -p "$SHARE_DIR" 2>/dev/null || true
+  DATA_DIR="$SHARE_DIR"
 fi
-PID_FILE="$PKGVAR/app.pid"
-LOG_FILE="$PKGVAR/app.log"
+PID_FILE="$DATA_DIR/app.pid"
+LOG_FILE="$DATA_DIR/app.log"
+
+# 旧版本可能把 PID 文件留在了其他位置，stop 时全部尝试清理，防止旧进程残留占端口
+LEGACY_PID_FILES="$PKGVAR/app.pid $SHARE_DIR/app.pid /var/apps/mini-family/var/app.pid $APPSHARE/app.pid"
 
 find_python() {
   if [ -x /var/apps/python312/target/bin/python3 ]; then
@@ -58,12 +65,14 @@ start_server() {
 }
 
 stop_server() {
-  if is_running; then
-    kill "$(cat "$PID_FILE")" 2>/dev/null
-    sleep 1
-    kill -9 "$(cat "$PID_FILE")" 2>/dev/null
-  fi
-  rm -f "$PID_FILE"
+  for f in "$PID_FILE" $LEGACY_PID_FILES; do
+    if [ -f "$f" ]; then
+      kill "$(cat "$f")" 2>/dev/null
+      sleep 1
+      kill -9 "$(cat "$f")" 2>/dev/null
+      rm -f "$f"
+    fi
+  done
   exit 0
 }
 
