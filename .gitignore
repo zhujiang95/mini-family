@@ -8,3 +8,6 @@ fpk/app/www/
 fpk/app/ui/images/
 fpk/ICON.PNG
 fpk/ICON_256.PNG
+
+# Python 编译缓存
+__pycache__/
