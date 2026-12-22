@@ -40,6 +40,7 @@ body {
 .date-wx { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; }
 .date-wx .wx-icon { font-size: 15px; }
 .date-wx .wx-temp { font-weight: 600; color: var(--text); }
+.date-wx .wx-city { color: var(--text-muted); }
 
 /* ===== 中部卡片 ===== */
 #cards { flex: 1; overflow-y: auto; padding: 4px 16px 12px; -webkit-overflow-scrolling: touch; }
