@@ -32,7 +32,14 @@ body {
   margin-left: auto; width: 44px; height: 44px; border: none; background: transparent;
   font-size: 22px; color: var(--text-muted); cursor: pointer;
 }
-#lunar-line { margin-top: 6px; font-size: 14px; color: var(--text-muted); }
+#lunar-line {
+  margin-top: 6px; font-size: 14px; color: var(--text-muted);
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+}
+/* 天气并入农历行：小图标 + 现象 + 温度；窄屏放不下自动换行 */
+.date-wx { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; }
+.date-wx .wx-icon { font-size: 15px; }
+.date-wx .wx-temp { font-weight: 600; color: var(--text); }
 
 /* ===== 中部卡片 ===== */
 #cards { flex: 1; overflow-y: auto; padding: 4px 16px 12px; -webkit-overflow-scrolling: touch; }
@@ -60,13 +67,6 @@ body {
 .cd-item.over .cd-name { color: var(--ji); }
 .cd-empty { font-size: 13px; color: var(--text-muted); padding: 6px 0; }
 
-/* 天气 */
-#weather-card .wx-main { display: flex; align-items: center; gap: 12px; }
-#weather-card .wx-icon { font-size: 34px; }
-#weather-card .wx-text { font-size: 20px; font-weight: 600; }
-#weather-card .wx-temp { font-size: 20px; font-weight: 600; color: var(--zhu); }
-#weather-card .wx-city { font-size: 13px; color: var(--text-muted); margin-left: auto; }
-
 /* 黄历 */
 .almanac-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .almanac-col .col-tag { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
@@ -87,6 +87,7 @@ body {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 8px 4px; min-height: 84px; border: none; background: transparent;
   border-radius: 14px; cursor: pointer; font-family: inherit;
+  user-select: none; -webkit-user-select: none;
 }
 .dock-item:active { background: rgba(196, 85, 47, 0.08); }
 .dock-item img { width: 48px; height: 48px; border-radius: 12px; display: block; }
@@ -100,6 +101,27 @@ body {
 }
 .dock-item .dock-name { font-size: 12px; color: var(--text); }
 #version { text-align: right; font-size: 11px; color: var(--text-muted); margin-top: 6px; }
+
+/* ===== 宫格排序（长按图标进入编辑态，拖动换位） ===== */
+#dock-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 6px 8px; font-size: 12px; color: var(--text-muted);
+}
+#btn-dock-done {
+  height: 30px; padding: 0 16px; border: none; border-radius: 999px;
+  background: var(--zhu); color: #FFF4E0; font-size: 13px; font-family: inherit; cursor: pointer;
+}
+#dock.editing .dock-item {
+  animation: dock-wiggle 0.35s ease-in-out infinite;
+  touch-action: none; /* 编辑态禁滚动，保证拖拽跟手 */
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+#dock.editing .dock-item:nth-child(even) { animation-delay: 0.18s; }
+#dock.editing .dock-item:active { background: transparent; }
+@keyframes dock-wiggle {
+  0%, 100% { transform: rotate(-1.2deg); }
+  50% { transform: rotate(1.2deg); }
+}
 
 /* ===== 设置弹层 ===== */
 #mask {

@@ -19,7 +19,7 @@
     const y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
     $('date-big').textContent = m + '月' + d + '日';
     $('date-week').textContent = WEEK[now.getDay()];
-    $('lunar-line').textContent = lunarLine(y, m, d);
+    $('lunar-txt').textContent = lunarLine(y, m, d);
   }
 
   // 丙午年(马) 冬月初三 · 大雪（无节气则用农历节日/公历节日，再无则省略）
@@ -69,39 +69,140 @@
     return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
 
-  // ---------- 天气 ----------
+  // ---------- 天气（并入顶部日期区第二行，与农历同排；失败静默隐藏） ----------
   function renderWeather() {
     XJWeather.fetch(data => {
-      const card = $('weather-card');
-      if (!data || !data.ok) { card.classList.add('hidden'); return; } // 静默隐藏
-      card.classList.remove('hidden');
-      card.innerHTML =
-        '<div class="wx-main">' +
+      const chip = $('date-wx');
+      if (!chip) return;
+      if (!data || !data.ok) { chip.classList.add('hidden'); return; }
+      chip.classList.remove('hidden');
+      chip.innerHTML =
         '<span class="wx-icon">' + (data.icon || '') + '</span>' +
-        '<span class="wx-text">' + esc(data.text || '') + '</span>' +
-        '<span class="wx-temp">' + esc(data.temp || '') + '</span>' +
-        '<span class="wx-city">' + esc(data.city || '') + '</span>' +
-        '</div>';
+        '<span>' + esc(data.text || '') + '</span>' +
+        '<span class="wx-temp">' + esc(data.temp || '') + '</span>';
     });
   }
 
-  // ---------- 底部模块宫格 ----------
+  // ---------- 底部模块宫格（长按图标进入编辑态，拖动换位；顺序存本地） ----------
+  const DOCK_ORDER_KEY = 'xj_dock_order';
+
+  function loadDockOrder() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(DOCK_ORDER_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter(x => typeof x === 'string') : [];
+    } catch (e) { return []; }
+  }
+
+  // 已存顺序优先；新增模块（存档里没有的）按注册顺序补在末尾
+  function orderedModules() {
+    const ord = loadDockOrder();
+    const byId = new Map(XJ.modules.map(m => [m.id, m]));
+    const out = [];
+    ord.forEach(id => { const m = byId.get(id); if (m) { out.push(m); byId.delete(id); } });
+    XJ.modules.forEach(m => { if (byId.has(m.id)) out.push(m); });
+    return out;
+  }
+
+  function saveDockOrder() {
+    const ids = Array.prototype.map.call(
+      $('dock').querySelectorAll('.dock-item'), el => el.dataset.id);
+    try { localStorage.setItem(DOCK_ORDER_KEY, JSON.stringify(ids)); } catch (e) { /* 忽略 */ }
+  }
+
   function renderDock() {
     const dock = $('dock');
     dock.innerHTML = '';
-    XJ.modules.forEach(mod => {
+    orderedModules().forEach(mod => {
       const btn = document.createElement('button');
       btn.className = 'dock-item';
+      btn.dataset.id = mod.id;
       btn.innerHTML =
         '<span class="dock-ic">' +
-        '<img src="' + mod.icon + '?v=' + XJ.VERSION + '" alt="">' +
+        '<img src="' + mod.icon + '?v=' + XJ.VERSION + '" alt="" draggable="false">' +
         '<span class="dock-badge" id="badge-' + mod.id + '" style="display:none"></span>' +
         '</span>' +
         '<span class="dock-name">' + esc(mod.name) + '</span>';
-      btn.addEventListener('click', () => { location.href = mod.url; });
       dock.appendChild(btn);
     });
     refreshBadges();
+    bindDockEdit(dock);
+  }
+
+  // 长按 450ms 抖动进入编辑态；编辑态内按住拖动换位，「完成」保存退出
+  function bindDockEdit(dock) {
+    if (dock._editBound) return;
+    dock._editBound = true;
+    const bar = $('dock-bar');
+    let timer = null, drag = null, suppressClick = false;
+    const inEdit = () => dock.classList.contains('editing');
+
+    function enterEdit() {
+      dock.classList.add('editing');
+      bar.classList.remove('hidden');
+      if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* 忽略 */ } }
+    }
+    function exitEdit() {
+      if (!inEdit()) return;
+      dock.classList.remove('editing');
+      bar.classList.add('hidden');
+      saveDockOrder();
+    }
+    $('btn-dock-done').addEventListener('click', exitEdit);
+    dock.addEventListener('contextmenu', e => e.preventDefault()); // 长按别弹系统菜单
+
+    dock.addEventListener('pointerdown', e => {
+      const item = e.target.closest('.dock-item');
+      if (!item) return;
+      if (inEdit()) {
+        const r = item.getBoundingClientRect();
+        drag = { el: item, ox: r.left, oy: r.top, moved: false };
+        try { item.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+      } else {
+        timer = setTimeout(() => { timer = null; suppressClick = true; enterEdit(); }, 450);
+      }
+    });
+
+    dock.addEventListener('pointermove', e => {
+      if (!inEdit()) { if (timer) { clearTimeout(timer); timer = null; } return; } // 滑动＝想滚动，取消长按
+      if (!drag) return;
+      if (!drag.moved && Math.abs(e.clientX - drag.ox) < 4 && Math.abs(e.clientY - drag.oy) < 4) return;
+      if (!drag.moved) { drag.moved = true; drag.el.style.animation = 'none'; } // 停抖动，让位给拖拽 transform
+      drag.el.style.transform =
+        'translate(' + (e.clientX - drag.ox) + 'px,' + (e.clientY - drag.oy) + 'px) scale(1.06)';
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const tgt = hit && hit.closest ? hit.closest('.dock-item') : null;
+      if (tgt && tgt !== drag.el) {
+        const r1 = drag.el.getBoundingClientRect();
+        const r2 = tgt.getBoundingClientRect();
+        const before = e.clientX < r2.left + r2.width / 2;
+        dock.insertBefore(drag.el, before ? tgt : tgt.nextSibling);
+        const r3 = drag.el.getBoundingClientRect();
+        drag.ox -= r1.left - r3.left; // 布局位置变化后平移原点，图标视觉不跳
+        drag.oy -= r1.top - r3.top;
+        drag.el.style.transform =
+          'translate(' + (e.clientX - drag.ox) + 'px,' + (e.clientY - drag.oy) + 'px) scale(1.06)';
+      }
+    });
+
+    function endPointer() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (!drag) return;
+      drag.el.style.transform = '';
+      drag.el.style.animation = '';
+      drag = null;
+      saveDockOrder();
+    }
+    dock.addEventListener('pointerup', endPointer);
+    dock.addEventListener('pointercancel', endPointer);
+
+    dock.addEventListener('click', e => {
+      const item = e.target.closest('.dock-item');
+      if (!item) return;
+      if (suppressClick) { suppressClick = false; return; } // 长按后的那次 click 不跳转
+      if (inEdit()) return; // 编辑态点图标不跳转
+      const mod = XJ.modules.find(m => m.id === item.dataset.id);
+      if (mod) location.href = mod.url;
+    });
   }
 
   // ---------- 模块角标（读同 origin localStorage，零网络） ----------
