@@ -26,7 +26,7 @@ Copy-Item (Join-Path $Root 'assets') $AssetsDir -Recurse -Force
 # 2. Sync module sources from sibling projects (single source of truth)
 foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
                  'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
-                 'growth-tracker', 'travel-plan')) {
+                 'growth-tracker', 'travel-plan', 'photo-book')) {
   $src = Join-Path $WsRoot $m
   $dst = Join-Path $Www "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
@@ -39,6 +39,30 @@ foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo
   }
 }
 Write-Host "Web assets synced to fpk/app/www (host + modules)"
+
+# 1.5 Embed OTA package: copy the dist APK matching the manifest version into www/apk and
+# write www/version.json so installed phones can detect/download updates from this NAS.
+# Run android\build-apk.ps1 BEFORE this script, otherwise the OTA package is skipped.
+$ApkManifest = Get-Content (Join-Path $Root 'android\AndroidManifest.xml') -Raw
+$ApkVerName = if ($ApkManifest -match 'android:versionName="([^"]+)"') { $Matches[1] } else { '' }
+$ApkVerCode = if ($ApkManifest -match 'android:versionCode="(\d+)"') { $Matches[1] } else { '' }
+if ($ApkVerName -and $ApkVerCode) {
+  $ApkName = 'mini-family-v' + $ApkVerName + '.apk'
+  $ApkSrc = Join-Path $Dist $ApkName
+  $ApkDir = Join-Path $Www 'apk'
+  if (Test-Path $ApkSrc) {
+    if (Test-Path $ApkDir) { Remove-Item $ApkDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $ApkDir | Out-Null
+    Copy-Item $ApkSrc (Join-Path $ApkDir $ApkName) -Force
+    @{ versionCode = [int]$ApkVerCode; versionName = $ApkVerName; apkUrl = 'apk/' + $ApkName } |
+      ConvertTo-Json -Compress | Set-Content -Encoding ASCII (Join-Path $Www 'version.json')
+    Write-Host "OTA package embedded: $ApkName (versionCode $ApkVerCode)"
+  } else {
+    Write-Host "WARN: OTA APK missing ($ApkName); run android\build-apk.ps1 first. version.json not written."
+  }
+} else {
+  Write-Host "WARN: cannot read version from android\AndroidManifest.xml; OTA package skipped."
+}
 
 # 3. Normalize cmd scripts to LF line endings (NAS bash rejects CRLF)
 Get-ChildItem (Join-Path $FpkDir 'cmd') -File | ForEach-Object {

@@ -12,7 +12,16 @@
 #
 # 天气（GET /api/weather?lat=&lon=）：Open-Meteo 代理 + 30 分钟缓存，
 #   返回 {ok, code, temp, tmax, tmin}，中文现象文案由客户端映射。
+#
+# 照片书（照片目录只读接口，供 photo-book 模块用）：
+#   GET /api/photos?dir=<相对子目录>&limit= → 列举照片根目录一层（照片白名单扩展名 +
+#   毫秒时间戳/字节大小 + 子目录名，不递归）；根目录优先读 server.py 同目录
+#   photos_root.txt（单行绝对路径），缺失则用 <server.py目录>/photos（自动创建）。
+#   GET /api/photo?src=<相对路径>&th=<最长边> → 原图/缩略图字节流；th 1..2000 时
+#   尝试 PIL 缩略（JPEG q=80），无 PIL 或失败回退原图。仅 GET，其余方法 405。
+import io
 import json
+import mimetypes
 import os
 import shutil
 import sys
@@ -250,12 +259,117 @@ def fetch_weather(lat, lon):
     return payload
 
 
+# ---------- 照片书：照片根目录 / 路径防穿越 / 列举 / 缩略图 ----------
+SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
+PHOTO_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.gif'}  # 照片扩展名白名单
+PHOTO_LIST_DEFAULT = 2000  # /api/photos 默认返回上限
+PHOTO_LIST_MAX = 5000      # ?limit= 可调上限
+
+
+def photos_root():
+    # 照片根目录：优先 server.py 同目录 photos_root.txt 首行（单行绝对路径，改配置无需重启）；
+    # 文件缺失/内容非法 → 用 <server.py目录>/photos 并自动创建。
+    try:
+        with open(os.path.join(SERVER_DIR, 'photos_root.txt'), 'r', encoding='utf-8-sig') as f:
+            line = f.readline().strip()
+        if line and os.path.isabs(line):
+            return line
+    except Exception:
+        pass
+    root = os.path.join(SERVER_DIR, 'photos')
+    try:
+        os.makedirs(root, exist_ok=True)
+    except Exception:
+        pass
+    return root
+
+
+def norm_photo_rel(rel):
+    # 相对路径规范化：去首尾空白与斜杠、统一 '/' 分隔、忽略空段与 '.'；
+    # 任一路径段为 '..' → 返回 None（调用方回 400，防目录穿越）
+    rel = (rel or '').strip().strip('/\\')
+    segs = []
+    for seg in rel.replace('\\', '/').split('/'):
+        if seg in ('', '.'):
+            continue
+        if seg == '..':
+            return None
+        segs.append(seg)
+    return '/'.join(segs)
+
+
+def resolve_photo_path(root, rel):
+    # root + rel 拼出绝对路径，并确认仍落在 root 内（防穿越双保险）；越界返回 None
+    root = os.path.abspath(root)
+    full = os.path.abspath(os.path.join(root, rel))
+    try:
+        if os.path.commonpath([root, full]) != root:
+            return None
+    except ValueError:  # Windows 跨盘符等极端情形
+        return None
+    return full
+
+
+def list_photos(root, rel, limit):
+    # 列举 root/rel 一层：照片（白名单扩展名 + 毫秒 mtime + 字节大小）与子目录名（不递归）。
+    # 目录不可读返回 None（调用方回 404）；单个条目失效跳过。
+    base = resolve_photo_path(root, rel)
+    if not base:
+        return None
+    dirs, photos = [], []
+    try:
+        with os.scandir(base) as it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        dirs.append({'name': e.name})
+                        continue
+                    if not e.is_file(follow_symlinks=False):
+                        continue
+                    if os.path.splitext(e.name)[1].lower() not in PHOTO_EXTS:
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                    photos.append({
+                        'name': e.name,
+                        'src': (rel + '/' + e.name) if rel else e.name,
+                        'ts': int(st.st_mtime * 1000),  # 毫秒时间戳，前端按年月分组
+                        'size': st.st_size,
+                    })
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    dirs.sort(key=lambda d: d['name'])
+    photos.sort(key=lambda p: p['name'])
+    return dirs, photos[:limit]
+
+
+def make_photo_thumb(data, th):
+    # PIL 缩略图：EXIF 方向摆正 + RGB + 最长边缩到 th，输出 JPEG q=80。
+    # NAS 环境可能无 PIL：函数内导入，任何异常返回 None（调用方回退原图字节）。
+    try:
+        from PIL import Image, ImageOps
+        img = Image.open(io.BytesIO(data))
+        img = ImageOps.exif_transpose(img)  # 手机照片按 EXIF 摆正方向
+        if img.mode != 'RGB':
+            img = img.convert('RGB')
+        img.thumbnail((th, th))  # 等比缩放，最长边 ≤ th
+        buf = io.BytesIO()
+        img.save(buf, 'JPEG', quality=80)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=WWWDIR, **kwargs)
 
     def end_headers(self):
-        self.send_header('Cache-Control', 'no-cache')
+        # /api/photo 字节流走浏览器长缓存（在 do_GET 里单独发 public, max-age=86400），
+        # 其余响应仍 no-cache，保证设置与数据接口即时生效
+        if getattr(self, 'path', '').split('?')[0] != '/api/photo':
+            self.send_header('Cache-Control', 'no-cache')
         # CORS：允许 APK（file:// 来源 origin=null）与局域网内跨源页面访问
         self.send_header('Access-Control-Allow-Origin', '*')
         super().end_headers()
@@ -326,10 +440,71 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(200, fetch_weather(lat, lon))
             except Exception as e:
                 return self.send_json(502, {'ok': False, 'err': str(e)})
+        if path == '/api/photos':
+            # 照片书：列举相册目录一层（照片按名称排序、含毫秒时间戳/字节大小；子目录仅列名不递归）
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            rel = norm_photo_rel(qs.get('dir', [''])[0])
+            if rel is None:
+                return self.send_json(400, {'ok': False, 'err': "路径段不可含 '..'"})
+            try:
+                limit = int(qs.get('limit', [''])[0])
+            except ValueError:
+                limit = 0
+            if limit <= 0:
+                limit = PHOTO_LIST_DEFAULT
+            limit = min(limit, PHOTO_LIST_MAX)
+            root = photos_root()
+            got = list_photos(root, rel, limit)
+            if got is None:
+                return self.send_json(404, {'ok': False, 'err': '目录不存在或不可读'})
+            dirs, photos = got
+            return self.send_json(200, {'ok': True, 'root': root, 'dir': rel, 'dirs': dirs, 'photos': photos})
+        if path == '/api/photo':
+            # 照片书：单张照片原图/缩略图字节流；th 为最长边 1..2000，非法或缺省 → 原图
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            rel = norm_photo_rel(qs.get('src', [''])[0])
+            if not rel:
+                return self.send_json(400, {'ok': False, 'err': "缺少 src 或路径段不可含 '..'"})
+            try:
+                th = int(qs.get('th', [''])[0])
+            except ValueError:
+                th = 0
+            if not (1 <= th <= 2000):
+                th = 0
+            found = resolve_photo_path(photos_root(), rel)
+            if not found or not os.path.isfile(found):
+                return self.send_json(404, {'ok': False, 'err': '照片不存在'})
+            try:
+                with open(found, 'rb') as f:
+                    data = f.read()
+            except OSError as e:
+                return self.send_json(404, {'ok': False, 'err': str(e)})
+            ctype = mimetypes.guess_type(found)[0] or 'application/octet-stream'
+            if th:
+                thumb = make_photo_thumb(data, th)
+                if thumb is not None:  # 无 PIL/不支持格式/失败 → 回退原图字节
+                    data, ctype = thumb, 'image/jpeg'
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.end_headers()
+            self.wfile.write(data)
+            return None
         return super().do_GET()
+
+    def do_HEAD(self):
+        # 照片接口只读：非 GET（含 HEAD）一律 405；静态文件仍走基类
+        if self.path.split('?')[0] in ('/api/photos', '/api/photo'):
+            return self.send_error(405)
+        return super().do_HEAD()
 
     def do_POST(self):
         path = self.path.split('?')[0]
+        if path in ('/api/photos', '/api/photo'):
+            return self.send_error(405)  # 照片接口只读：仅 GET，其余方法 405
         if path == '/api/migrate':
             return self.send_json(200, do_migrate())
         if path != '/api/data':
