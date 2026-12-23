@@ -1,4 +1,5 @@
 // ===== 小家庭 · 主页天气（两级降级，全部静默失败） =====
+// 0) 「天气预报」模块的共享缓存 wp_cache_v1（3 小时内且城市匹配 → 直接用）
 // 1) 配置了 NAS → 走 http://NAS:8090/api/weather（统一出口，NAS 侧缓存 30 分钟）
 // 2) NAS 不可达/未配置 → 直连 Open-Meteo（HTTPS、免费无 key、允许跨域）
 // 3) 都失败 → 回调 ok=false，主页隐藏天气角标
@@ -6,6 +7,26 @@
 window.XJWeather = {
   CACHE_KEY: 'xj_weather_cache', // 本地缓存 10 分钟，减少直连请求
   CACHE_MS: 10 * 60 * 1000,
+  MOD_CACHE_KEY: 'wp_cache_v1',  // weather-pro 模块共享缓存（16 天预报的当日）
+  MOD_CACHE_MS: 3 * 60 * 60 * 1000,
+
+  // weather-pro 模块缓存 → 当日原始 {code,tmax,tmin}（城市不匹配/过期 → null）
+  fromModuleCache() {
+    try {
+      const c = JSON.parse(localStorage.getItem(this.MOD_CACHE_KEY));
+      const city = XJ.getCity();
+      if (!c || !Array.isArray(c.daily) || !c.daily.length) return null;
+      if (c.city !== city.name) return null;
+      if (!c.fetchedAt || Date.now() - c.fetchedAt > this.MOD_CACHE_MS) return null;
+      const today = new Date();
+      const iso = today.getFullYear() + '-' +
+        String(today.getMonth() + 1).padStart(2, '0') + '-' +
+        String(today.getDate()).padStart(2, '0');
+      const day = c.daily.find(x => x && x.date === iso);
+      if (!day || day.code == null) return null;
+      return { ok: true, code: day.code, temp: null, tmax: day.tmax, tmin: day.tmin };
+    } catch (e) { return null; }
+  },
 
   // WMO weather code → 中文现象
   codeText(code) {
@@ -48,6 +69,13 @@ window.XJWeather = {
   fetch(cb) {
     const cached = this.readCache();
     if (cached) { cb(cached); return; }
+
+    // 第 0 级：天气预报模块共享缓存（16 天预报的当日部分）
+    const modRaw = this.fromModuleCache();
+    if (modRaw) {
+      const modData = this.toDisplay(modRaw, XJ.getCity().name);
+      if (modData.ok) { this.writeCache(modData); cb(modData); return; }
+    }
 
     const city = XJ.getCity();
     const server = XJ.getServer();
