@@ -30,7 +30,10 @@ foreach ($d in @('assets', 'css', 'js')) {
   Copy-Item (Join-Path $Proj $d) "$Assets\$d" -Recurse -Force
 }
 # sync modules from sibling projects (module projects are the single source of truth)
-foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo')) {
+# keep this list identical to build-fpk.ps1
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
+                 'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
+                 'growth-tracker', 'travel-plan')) {
   $src = Join-Path (Split-Path -Parent $Proj) "$m"
   $dst = Join-Path $Assets "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
