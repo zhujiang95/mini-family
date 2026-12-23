@@ -301,7 +301,7 @@
   // ---------- 倒计时（到期提醒/纪念日/节日/生日） ----------
   // 数据源：模块 localStorage（模块页打开过、可能含最新改动）+ 主页只读镜像分区
   // （XJSync 从服务器拉取，未打开过模块的设备也有数据），按 id 去重、本地优先。
-  // 节日用 lunar.js（与时光日历同源）。只展示未来 30 天内（含已过期/今天）。
+  // 节日用 lunar.js（与时光日历同源）。只展示设置窗口内（默认近 3 个月，可在设置调整）。
   const MIRROR_KEYS = {
     'exp.items': 'xj_mirror_ex',
     'cal.anniversary': 'xj_mirror_anniv',
@@ -358,6 +358,7 @@
 
   function collectCountdown() {
     const today = today0();
+    const win = XJ.getCdWindow() > 0 ? XJ.getCdWindow() : 9999; // 显示窗口（天），0 = 全部
     const out = [];
     const push = (days, icon, label, sub) => {
       if (days === null || days === undefined || isNaN(days)) return;
@@ -368,7 +369,7 @@
     mergeSource('ex_items_v1', MIRROR_KEYS['ex.items']).forEach(it => {
       if (!it || it.done || !it.end) return;
       const left = Math.round((parseD(it.end) - today) / 864e5);
-      if (left > 30) return;
+      if (left > win) return;
       push(left, '⏳', it.name, it.cat || '');
     });
 
@@ -376,19 +377,25 @@
     mergeSource('calendar-anniversary-v1', MIRROR_KEYS['cal.anniversary']).forEach(b => {
       if (!b || !b.name) return;
       const t = nextAnniv(b, today);
-      if (t) push(Math.round((t - today) / 864e5), '❤️', b.name, '纪念日');
+      if (!t) return;
+      const daysA = Math.round((t - today) / 864e5);
+      if (daysA > win) return;
+      push(daysA, '❤️', b.name, '纪念日');
     });
 
     // 3) 生日 ← 时光日历
     mergeSource('calendar-birthday-v1', MIRROR_KEYS['cal.birthday']).forEach(b => {
       if (!b || !b.name) return;
       const t = nextAnniv(b, today);
-      if (t) push(Math.round((t - today) / 864e5), '🎂', b.name, '生日');
+      if (!t) return;
+      const daysB = Math.round((t - today) / 864e5);
+      if (daysB > win) return;
+      push(daysB, '🎂', b.name, '生日');
     });
 
-    // 4) 节日 ← lunar.js 常用节日白名单，未来 30 天
+    // 4) 节日 ← lunar.js 常用节日白名单，窗口内逐日扫描（节日每年循环，上限一年）
     if (typeof Solar !== 'undefined') {
-      for (let i = 0; i <= 30; i++) {
+      for (let i = 0; i <= Math.min(win, 370); i++) {
         const d = new Date(today);
         d.setDate(d.getDate() + i);
         try {
@@ -404,7 +411,7 @@
     }
 
     out.sort((a, b) => a.days - b.days);
-    return out.slice(0, 8);
+    return out; // 条数不设硬上限：窗口（设置里调）就是防拥挤的手段
   }
 
   function daysText(days) {
@@ -437,6 +444,7 @@
   function openSettings() {
     $('inp-server').value = XJ.getServer();
     fillCitySelect(XJ.getCity().name);
+    $('sel-cdwindow').value = String(XJ.getCdWindow());
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
     resetImportBtn();
@@ -466,9 +474,11 @@
     const name = $('sel-city').value;
     const city = XJ.CITIES.find(c => c.name === name) || XJ.CITIES[0];
     XJ.setCity(city);
+    XJ.setCdWindow($('sel-cdwindow').value);
     closeSettings();
     toast('已保存');
     renderWeather(); // 城市可能变化，立即刷新天气
+    renderCountdown(); // 显示范围可能变化，立即刷新倒计时
   }
 
   function testConnection() {

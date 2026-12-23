@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="18"
-    android:versionName="1.3.1">
+    android:versionCode="19"
+    android:versionName="1.4.0">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
   <!-- WebView 页面内 fetch（天气/同步）必需，缺失时全部网络请求静默失败 -->
   <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- 热更新：下载 NAS 上的新 APK 后调起系统安装器（Android 8+ 还需在系统设置里授权「安装未知应用」） -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
   <application
       android:label="小家庭"
@@ -20,5 +22,11 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <!-- 极简 FileProvider（无 androidx 依赖）：把下载好的 APK 以 content:// 形式提供给系统安装器 -->
+    <provider
+        android:name=".UpdateFileProvider"
+        android:authorities="com.zhujiang.xiaojiating.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true"/>
   </application>
 </manifest>

@@ -3,9 +3,10 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.3.1',
+  VERSION: '1.4.0',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
+  CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/90/180/365，0 = 全部
 
   // 出厂默认数据中心地址（用户家里的飞牛 NAS）；用户在设置里改过/清空后以用户为准
   DEFAULT_SERVER: 'http://192.168.1.83:8090',
@@ -63,5 +64,18 @@ window.XJ = {
 
   setCity(c) {
     try { localStorage.setItem(this.CITY_KEY, JSON.stringify(c)); } catch (e) { /* 忽略 */ }
+  },
+
+  getCdWindow() {
+    try {
+      const n = parseInt(localStorage.getItem(this.CD_WINDOW_KEY), 10);
+      if (n === 0 || (n >= 7 && n <= 3650)) return n;
+    } catch (e) { /* 忽略 */ }
+    return 90; // 默认近 3 个月
+  },
+
+  setCdWindow(days) {
+    const n = parseInt(days, 10);
+    try { localStorage.setItem(this.CD_WINDOW_KEY, String(isNaN(n) ? 90 : n)); } catch (e) { /* 忽略 */ }
   }
 };

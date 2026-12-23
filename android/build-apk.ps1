@@ -48,7 +48,7 @@ foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo
 
 # 2. Compile Java -> class -> dex (JDK 21: --release 8 keeps d8 happy, -parameters avoids null MethodParameters NPE)
 Write-Host "Compiling MainActivity..."
-javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -d "$Out\obj" (Join-Path $Root 'java\com\zhujiang\xiaojiating\MainActivity.java')
+javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -d "$Out\obj" (Join-Path $Root 'java\com\zhujiang\xiaojiating\MainActivity.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\UpdateFileProvider.java')
 & "$BT\d8.bat" --release --lib $AndroidJar --output "$Out\dex" (Get-ChildItem "$Out\obj" -Recurse -Filter *.class).FullName
 
 # 3. Package manifest + assets -> unsigned APK
