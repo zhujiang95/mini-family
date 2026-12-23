@@ -3,7 +3,7 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.3.0',
+  VERSION: '1.3.1',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
 
@@ -17,7 +17,7 @@ window.XJ = {
     { id: 'car-care',      name: '爱车保养', icon: 'assets/icons/car-care.png',      url: 'modules/car-care/index.html' },
     { id: 'expiry-mgr',    name: '到期管家', icon: 'assets/icons/expiry-mgr.png',    url: 'modules/expiry-mgr/index.html' },
     { id: 'memo-todo',     name: '备忘待办', icon: 'assets/icons/memo-todo.png',     url: 'modules/memo-todo/index.html' },
-    { id: 'family-recipe', name: '家常菜谱', icon: 'assets/icons/family-recipe.png', url: 'modules/family-recipe/index.html' },
+    { id: 'family-recipe', name: '家庭菜谱', icon: 'assets/icons/family-recipe.png', url: 'modules/family-recipe/index.html' },
     { id: 'weather-pro',   name: '天气预报', icon: 'assets/icons/weather-pro.png',   url: 'modules/weather-pro/index.html' },
     { id: 'account-vault', name: '账号管家', icon: 'assets/icons/account-vault.png', url: 'modules/account-vault/index.html' },
     { id: 'family-finance', name: '家庭收支', icon: 'assets/icons/family-finance.png', url: 'modules/family-finance/index.html' },
