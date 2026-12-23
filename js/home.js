@@ -74,18 +74,27 @@
     XJWeather.fetch(data => {
       const chip = $('date-wx');
       if (!chip) return;
-      if (!data || !data.ok) { chip.classList.add('hidden'); return; }
+      if (!data || !data.ok) {
+        lastWx = null; // 无数据 → 小组件里 wx 置 null
+        chip.classList.add('hidden');
+        XJWidget.push();
+        return;
+      }
+      lastWx = { icon: data.icon || '', text: data.text || '', temp: data.temp || '', city: data.city || '' };
       chip.classList.remove('hidden');
       chip.innerHTML =
         '<span class="wx-icon">' + (data.icon || '') + '</span>' +
         '<span>' + esc(data.text || '') + '</span>' +
         '<span class="wx-temp">' + esc(data.temp || '') + '</span>' +
         (data.city ? '<span class="wx-city"> · ' + esc(data.city) + '</span>' : '');
+      XJWidget.push(); // 天气到位后立刻推送一次小组件数据
     });
   }
 
   // ---------- 底部模块宫格（长按图标进入编辑态，拖动换位；顺序存本地） ----------
   const DOCK_ORDER_KEY = 'xj_dock_order';
+  const DOCK_EXPAND_KEY = 'xj_dock_expanded'; // '1' 展开 / '0' 或缺省 = 收起（只显示前两行）
+  let dockEditSavedExpand = null; // 长按编辑态进入前的展开态（false=原为收起），退出时恢复
 
   function loadDockOrder() {
     try {
@@ -110,10 +119,26 @@
     try { localStorage.setItem(DOCK_ORDER_KEY, JSON.stringify(ids)); } catch (e) { /* 忽略 */ }
   }
 
+  function dockExpanded() {
+    try { return localStorage.getItem(DOCK_EXPAND_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  // 切换展开态并重渲染宫格；persist=false 用于编辑态临时展开/恢复，不写盘
+  function setDockExpanded(v, persist) {
+    if (persist) {
+      try { localStorage.setItem(DOCK_EXPAND_KEY, v ? '1' : '0'); } catch (e) { /* 忽略 */ }
+    }
+    renderDock();
+  }
+
   function renderDock() {
     const dock = $('dock');
+    const expanded = dockExpanded();
+    const list = orderedModules();
+    dock.classList.toggle('expanded', expanded);
     dock.innerHTML = '';
-    orderedModules().forEach(mod => {
+    // 收起态只显示前 8 个（两行×4）；展开态显示全部模块
+    (expanded ? list : list.slice(0, 8)).forEach(mod => {
       const btn = document.createElement('button');
       btn.className = 'dock-item';
       btn.dataset.id = mod.id;
@@ -126,7 +151,21 @@
       dock.appendChild(btn);
     });
     refreshBadges();
+    updateDockMore(list.length, expanded);
     bindDockEdit(dock);
+  }
+
+  // #dock 下方一行展开/收起指示按钮：点它切换，宫格上下滑手势也能切换
+  function updateDockMore(total, expanded) {
+    let btn = $('dock-more');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'dock-more';
+      btn.type = 'button';
+      btn.addEventListener('click', () => setDockExpanded(!dockExpanded(), true));
+      $('dock').after(btn); // 插在 #dock 之后、#version 之前
+    }
+    btn.textContent = expanded ? '∧ 收起' : '∨ 展开全部 (' + total + ')';
   }
 
   // 长按 450ms 抖动进入编辑态；编辑态内按住拖动换位，「完成」保存退出
@@ -138,6 +177,12 @@
     const inEdit = () => dock.classList.contains('editing');
 
     function enterEdit() {
+      // 收起态进入编辑：临时展开显示全部图标（便于拖动），退出时恢复原状态
+      if (!dockExpanded()) {
+        dockEditSavedExpand = false;
+        try { localStorage.setItem(DOCK_EXPAND_KEY, '1'); } catch (e) { /* 忽略 */ }
+        renderDock();
+      }
       dock.classList.add('editing');
       bar.classList.remove('hidden');
       if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* 忽略 */ } }
@@ -147,6 +192,12 @@
       dock.classList.remove('editing');
       bar.classList.add('hidden');
       saveDockOrder();
+      // 退出编辑：恢复进入前的展开/收起状态
+      if (dockEditSavedExpand === false) {
+        dockEditSavedExpand = null;
+        try { localStorage.setItem(DOCK_EXPAND_KEY, '0'); } catch (e) { /* 忽略 */ }
+        renderDock();
+      }
     }
     $('btn-dock-done').addEventListener('click', exitEdit);
     dock.addEventListener('contextmenu', e => e.preventDefault()); // 长按别弹系统菜单
@@ -195,6 +246,21 @@
     }
     dock.addEventListener('pointerup', endPointer);
     dock.addEventListener('pointercancel', endPointer);
+
+    // 竖向手势：宫格上下滑切换展开/收起（编辑态忽略，避免与拖拽冲突）
+    let swipe = null;
+    dock.addEventListener('pointerdown', e => {
+      if (!inEdit() && !swipe) swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    });
+    dock.addEventListener('pointerup', e => {
+      if (!swipe || e.pointerId !== swipe.id) return;
+      const dy = e.clientY - swipe.y, dx = e.clientX - swipe.x;
+      swipe = null;
+      if (inEdit()) return; // 长按进入编辑后的松手不算手势
+      // 下滑展开、上滑收起：纵向位移超 40px 且明显大于横向
+      if (Math.abs(dy) > 40 && Math.abs(dx) < Math.abs(dy) / 2) setDockExpanded(dy > 0, true);
+    });
+    dock.addEventListener('pointercancel', () => { swipe = null; });
 
     dock.addEventListener('click', e => {
       const item = e.target.closest('.dock-item');
@@ -437,14 +503,85 @@
       '</div>').join('');
   }
 
-  // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低）
-  function refreshAll() { refreshBadges(); renderCountdown(); }
+  // ---------- 卡片折叠（黄历/倒计时；点标题或右侧箭头切换，状态持久化） ----------
+  const CARD_FOLD_KEY = 'xj_card_fold'; // {"almanac":false,"countdown":false}
+
+  function loadCardFold() {
+    try {
+      const o = JSON.parse(localStorage.getItem(CARD_FOLD_KEY) || '{}');
+      return (o && typeof o === 'object') ? o : {};
+    } catch (e) { return {}; }
+  }
+
+  function saveCardFold(state) {
+    try { localStorage.setItem(CARD_FOLD_KEY, JSON.stringify(state)); } catch (e) { /* 忽略 */ }
+  }
+
+  // 初始化渲染时按存档应用折叠态（.folded 由 CSS 隐藏卡片主体、旋转箭头）
+  function applyCardFold() {
+    const st = loadCardFold();
+    ['almanac', 'countdown'].forEach(k => {
+      const sec = $(k + '-card');
+      if (sec) sec.classList.toggle('folded', !!st[k]);
+    });
+  }
+
+  function bindCardFold() {
+    ['almanac', 'countdown'].forEach(k => {
+      const sec = $(k + '-card');
+      const title = sec && sec.querySelector('.card-title');
+      if (!title || title._foldBound) return;
+      title._foldBound = true;
+      title.addEventListener('click', () => {
+        const st = loadCardFold();
+        st[k] = !st[k]; // 点整块标题（含右侧 .btn-fold，冒泡到此）都切换
+        saveCardFold(st);
+        sec.classList.toggle('folded', !!st[k]);
+      });
+    });
+  }
+
+  // ---------- 桌面小组件桥（Android WebView 注入 AndroidBridge.saveWidgetData） ----------
+  // JSON 契约：{ dateBig, week, lunar, wx:{icon,text,temp,city}|null, cds:[{label,sub,days}], ver }
+  let lastWx = null;       // 最近一次天气结果（null = 无数据）
+  let widgetTimer = null;  // 防抖定时器
+
+  function buildWidgetPayload() {
+    const now = new Date();
+    return {
+      dateBig: now.getMonth() + 1 + '月' + now.getDate() + '日', // 与 renderDate 同源
+      week: WEEK[now.getDay()],
+      lunar: lunarLine(now.getFullYear(), now.getMonth() + 1, now.getDate()), // 与 renderDate 同一 lunarLine 输出
+      wx: lastWx ? { icon: lastWx.icon, text: lastWx.text, temp: lastWx.temp, city: lastWx.city } : null,
+      cds: collectCountdown().slice(0, 5).map(it => ({ label: it.label, sub: it.sub, days: it.days })),
+      ver: XJ.VERSION
+    };
+  }
+
+  // 200ms 防抖：refreshAll 与天气回调常同帧触发，合并为一次桥调用
+  function pushWidgetData() {
+    if (widgetTimer) return;
+    widgetTimer = setTimeout(() => {
+      widgetTimer = null;
+      try {
+        if (window.AndroidBridge && AndroidBridge.saveWidgetData) {
+          AndroidBridge.saveWidgetData(JSON.stringify(buildWidgetPayload()));
+        }
+      } catch (e) { /* 无原生桥或序列化失败时静默 */ }
+    }, 200);
+  }
+
+  window.XJWidget = { push: pushWidgetData };
+
+  // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低），末尾顺带推送小组件
+  function refreshAll() { refreshBadges(); renderCountdown(); XJWidget.push(); }
 
   // ---------- 设置弹层 ----------
   function openSettings() {
     $('inp-server').value = XJ.getServer();
     fillCitySelect(XJ.getCity().name);
     $('sel-cdwindow').value = String(XJ.getCdWindow());
+    $('sel-theme').value = XJ.getTheme();
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
     resetImportBtn();
@@ -475,6 +612,7 @@
     const city = XJ.CITIES.find(c => c.name === name) || XJ.CITIES[0];
     XJ.setCity(city);
     XJ.setCdWindow($('sel-cdwindow').value);
+    XJ.setTheme($('sel-theme').value); // 外观变化 → theme.js 监听 xjthemechange 即时切换
     closeSettings();
     toast('已保存');
     renderWeather(); // 城市可能变化，立即刷新天气
@@ -580,6 +718,8 @@
     renderWeather();
     renderDock();
     renderCountdown();
+    applyCardFold();  // 按存档应用黄历/倒计时卡片折叠态
+    bindCardFold();   // 点击标题/箭头切换折叠
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
     XJSync.init();                 // 主页也轮询：未打开过模块的设备同样有数据
     $('btn-settings').addEventListener('click', openSettings);

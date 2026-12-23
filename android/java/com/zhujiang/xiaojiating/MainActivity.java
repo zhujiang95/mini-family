@@ -58,6 +58,8 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 if (updateChecked) return;
                 updateChecked = true;
+                // 应用打开即刷新小组件日期（XJWidget 由主页 JS 提供，未就绪时短路跳过）
+                view.evaluateJavascript("window.XJWidget && XJWidget.push()", null);
                 // 读用户配置的 NAS 地址（evaluateJavascript 返回 JSON 字面量，见 resolveServer）
                 view.evaluateJavascript("localStorage.getItem('xj_server')",
                         v -> checkUpdate(resolveServer(v)));
@@ -257,6 +259,20 @@ public class MainActivity extends Activity {
                 return out.getAbsolutePath();
             } catch (Exception e) {
                 return "保存失败：" + e.getMessage();
+            }
+        }
+
+        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面实例 */
+        @JavascriptInterface
+        public String saveWidgetData(String json) {
+            try {
+                FileOutputStream fos = openFileOutput("widget_data.json", MODE_PRIVATE);
+                fos.write(json.getBytes("UTF-8"));
+                fos.close();
+                XjtWidgetProvider.pushUpdate(MainActivity.this);
+                return "ok";
+            } catch (Exception e) {
+                return "widget保存失败：" + e.getMessage();
             }
         }
     }

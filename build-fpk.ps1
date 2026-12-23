@@ -26,7 +26,7 @@ Copy-Item (Join-Path $Root 'assets') $AssetsDir -Recurse -Force
 # 2. Sync module sources from sibling projects (single source of truth)
 foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
                  'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
-                 'growth-tracker', 'travel-plan')) {
+                 'growth-tracker', 'travel-plan', 'photo-book')) {
   $src = Join-Path $WsRoot $m
   $dst = Join-Path $Www "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }

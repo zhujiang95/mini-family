@@ -3,10 +3,11 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.4.0',
+  VERSION: '1.5.0',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
   CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/90/180/365，0 = 全部
+  THEME_KEY: 'xj_theme',   // 外观主题（auto/light/dark），js/theme.js 消费
 
   // 出厂默认数据中心地址（用户家里的飞牛 NAS）；用户在设置里改过/清空后以用户为准
   DEFAULT_SERVER: 'http://192.168.1.83:8090',
@@ -23,7 +24,8 @@ window.XJ = {
     { id: 'account-vault', name: '账号管家', icon: 'assets/icons/account-vault.png', url: 'modules/account-vault/index.html' },
     { id: 'family-finance', name: '家庭收支', icon: 'assets/icons/family-finance.png', url: 'modules/family-finance/index.html' },
     { id: 'growth-tracker', name: '生长记录', icon: 'assets/icons/growth-tracker.png', url: 'modules/growth-tracker/index.html' },
-    { id: 'travel-plan',   name: '旅行规划', icon: 'assets/icons/travel-plan.png',   url: 'modules/travel-plan/index.html' }
+    { id: 'travel-plan',   name: '旅行规划', icon: 'assets/icons/travel-plan.png',   url: 'modules/travel-plan/index.html' },
+    { id: 'photo-book',    name: '照片书',   icon: 'assets/icons/photo-book.png',    url: 'modules/photo-book/index.html' }
   ],
 
   // 城市预设（天气经纬度；默认济南，可改）
@@ -77,5 +79,20 @@ window.XJ = {
   setCdWindow(days) {
     const n = parseInt(days, 10);
     try { localStorage.setItem(this.CD_WINDOW_KEY, String(isNaN(n) ? 90 : n)); } catch (e) { /* 忽略 */ }
+  },
+
+  getTheme() {
+    // 读外观主题；只认 light/dark，其余（含未设置/非法值）一律回 'auto'
+    try {
+      const v = localStorage.getItem(this.THEME_KEY);
+      return (v === 'light' || v === 'dark') ? v : 'auto';
+    } catch (e) { return 'auto'; }
+  },
+
+  setTheme(v) {
+    const t = (v === 'light' || v === 'dark') ? v : 'auto';
+    try { localStorage.setItem(this.THEME_KEY, t); } catch (e) { /* 忽略 */ }
+    // 广播变更，js/theme.js 监听后立即重算 data-theme
+    window.dispatchEvent(new Event('xjthemechange'));
   }
 };

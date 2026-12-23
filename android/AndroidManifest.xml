@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="19"
-    android:versionName="1.4.0">
+    android:versionCode="20"
+    android:versionName="1.5.0">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
@@ -28,5 +28,12 @@
         android:authorities="com.zhujiang.xiaojiating.fileprovider"
         android:exported="false"
         android:grantUriPermissions="true"/>
+    <!-- 桌面小组件：系统通过 APPWIDGET_UPDATE 定期刷新（updatePeriodMillis 30 分钟） -->
+    <receiver android:name=".XjtWidgetProvider" android:exported="false">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info"/>
+    </receiver>
   </application>
 </manifest>
