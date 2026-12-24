@@ -12,6 +12,8 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -102,19 +104,35 @@ public class MainActivity extends Activity {
                 int code = j.optInt("versionCode", 0);
                 String name = j.optString("versionName", "");
                 String apkUrl = j.optString("apkUrl", "");
+                String whatsnew = j.optString("whatsnew", "").trim();
                 if (code <= 0 || apkUrl.isEmpty() || name.isEmpty()) return;
                 PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 if (code <= pi.versionCode) return; // 已是最新
                 if (code <= getSharedPreferences("ota", MODE_PRIVATE).getInt("skip", 0)) return; // 用户跳过过
                 final String cur = pi.versionName;
-                runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("发现新版本 " + name)
-                        .setMessage("当前版本 v" + cur + "，更新包将从家庭 NAS 直接下载。\n现在更新吗？")
-                        .setPositiveButton("立即更新", (d, w) -> downloadApk(base + "/" + apkUrl, code))
-                        .setNegativeButton("下次再说", (d, w) ->
-                                getSharedPreferences("ota", MODE_PRIVATE)
-                                        .edit().putInt("skip", code).apply())
-                        .show());
+                runOnUiThread(() -> {
+                    AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("发现新版本 " + name)
+                            .setPositiveButton("立即更新", (d, w) -> downloadApk(base + "/" + apkUrl, code))
+                            .setNegativeButton("下次再说", (d, w) ->
+                                    getSharedPreferences("ota", MODE_PRIVATE)
+                                            .edit().putInt("skip", code).apply());
+                    if (whatsnew.isEmpty()) {
+                        b.setMessage("当前版本 v" + cur + "，更新包将从家庭 NAS 直接下载。\n现在更新吗？");
+                    } else {
+                        // 展示版本差异更新内容（fpk/whatsnew.txt 随 version.json 发布）
+                        int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
+                        TextView tv = new TextView(MainActivity.this);
+                        tv.setText("当前 v" + cur + " → 新版 v" + name + "\n\n" + whatsnew);
+                        tv.setTextSize(14);
+                        tv.setLineSpacing(0, 1.25f);
+                        tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
+                        ScrollView sv = new ScrollView(MainActivity.this);
+                        sv.addView(tv);
+                        b.setView(sv);
+                    }
+                    b.show();
+                });
             } catch (Exception e) {
                 // 静默：无网络 / NAS 未就绪 / 无新版，不打扰正常使用
             }
@@ -215,7 +233,7 @@ public class MainActivity extends Activity {
         BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
         StringBuilder sb = new StringBuilder();
         String line;
-        while ((line = r.readLine()) != null) sb.append(line);
+        while ((line = r.readLine()) != null) sb.append(line).append('\n'); // 保留换行（whatsnew 多行文本）
         r.close();
         return sb.toString();
     }
