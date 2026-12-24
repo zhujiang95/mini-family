@@ -21,15 +21,20 @@
   button.ghost { background:#eef0f2; color:var(--text); }
   button:disabled { opacity:.5; cursor:not-allowed; }
   .file-zone { border:1.5px dashed var(--line); border-radius:10px; padding:22px; text-align:center; color:var(--mut);
-               font-size:14px; cursor:pointer; transition:.15s; }
+               font-size:14px; cursor:pointer; transition:.15s; display:block; }
   .file-zone:hover, .file-zone.on { border-color:var(--brand); color:var(--brand); }
   .file-zone input { display:none; }
   .info { font-size:13px; line-height:1.9; margin-top:10px; display:none; }
   .info b { font-weight:600; }
-  .sec { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px dashed var(--line); }
+  .sec { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px dashed var(--line); }
   .sec:last-child { border-bottom:none; }
+  .sec input[type=checkbox] { width:16px; height:16px; flex:none; accent-color:var(--brand); }
+  .sec .nm { flex:1; }
+  .sec .meta { color:var(--mut); font-size:12px; }
+  .sec.sel { color:var(--brand); }
   .ok { color:var(--brand); } .bad { color:var(--err); }
-  #msg { font-size:13px; margin-top:10px; display:none; padding:10px 12px; border-radius:8px; line-height:1.7; }
+  .note { color:var(--mut); font-size:12px; margin-top:6px; }
+  #msg { font-size:13px; margin-top:10px; display:none; padding:10px 12px; border-radius:8px; line-height:1.7; white-space:pre-line; }
   #msg.ok { display:block; background:#e9f9f1; color:#047a45; }
   #msg.bad { display:block; background:#fdebec; color:#b3261e; }
   .steps { font-size:13px; color:var(--mut); line-height:2; }
@@ -38,7 +43,7 @@
 <body>
 <div class="wrap">
   <h1>小家庭 · 数据导入工具</h1>
-  <div class="sub">把合并好的 data.json 直接推送到 NAS 服务器；本页由小家庭服务内置托管，同源访问零配置</div>
+  <div class="sub">按分区导入：只写勾选的分区（单个模块的数据），不影响服务器上其他模块的数据</div>
 
   <div class="card">
     <h2>① 服务器地址</h2>
@@ -52,27 +57,33 @@
   <div class="card">
     <h2>② 选择要导入的 JSON 文件</h2>
     <label class="file-zone" id="zone">
-      点击选择文件（如 mini-family-import-20261222.json）
+      点击选择文件（支持：data.json 完整备份 / 单模块数据 / 族谱导出 JSON）
       <input type="file" id="file" accept=".json,application/json">
     </label>
     <div class="info" id="fileInfo"></div>
   </div>
 
   <div class="card">
-    <h2>③ 导入</h2>
-    <button id="btnGo" disabled>推送到 NAS</button>
+    <h2>③ 导入（只推勾选的分区）</h2>
+    <div class="row">
+      <button id="btnGo" disabled>推送到 NAS</button>
+      <button class="ghost" id="btnBak">⬇ 备份 NAS 当前数据</button>
+    </div>
     <div id="msg"></div>
   </div>
 
   <div class="card steps">
-    提示：导入是「分区写入」，只写备份里有的分区（如 cal.notes / tree.data），不影响服务器上其他分区；服务器上同分区已有更大 seq 数据时会被跳过以防覆盖。
+    提示：导入是「分区写入」，只覆盖勾选的分区（同分区整包替换），服务器上其他分区不受影响；
+    导入前建议先点「备份 NAS 当前数据」。支持的文件格式：<br>
+    · 小家庭完整备份（data.json，含多个分区）——勾选其中需要的分区导入；<br>
+    · 族谱导出 JSON（family-data：persons/familyName）——自动作为「族谱」分区导入。
   </div>
 </div>
 
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var payload = null;
+  var payload = null; // { sections: {name:{ver,data}} }
 
   // 同源（服务托管页面）自动填 origin；本地 file:// 打开时回落默认 NAS 地址
   $('url').value = (location.protocol === 'http:' || location.protocol === 'https:')
@@ -86,6 +97,49 @@
 
   function baseUrl() {
     return $('url').value.trim().replace(/\/+$/, '');
+  }
+
+  // 解析文件为分区表。支持：① 完整备份 {app, sections:{name:{seq,ts,ver,data}}}；
+  // ② 旧版格式（分区名 data → tree.data）；③ 族谱导出 {persons, familyName, centerId}。
+  // 不匹配返回 null。
+  function parseSections(obj) {
+    if (obj && obj.sections && typeof obj.sections === 'object') {
+      var secs = {}, notes = [];
+      Object.keys(obj.sections).forEach(function (n) {
+        var s = obj.sections[n];
+        if (!s || typeof s !== 'object' || !('data' in s)) return;
+        var name = n;
+        if (n === 'data' && !obj.sections['tree.data']) {
+          name = 'tree.data';
+          notes.push('旧版分区「data」已识别为族谱（tree.data）');
+        }
+        secs[name] = { ver: s.ver, data: s.data };
+      });
+      if (Object.keys(secs).length) return { sections: secs, notes: notes };
+    }
+    if (obj && obj.persons && typeof obj.persons === 'object') {
+      var data = {
+        familyName: obj.familyName || '',
+        centerId: obj.centerId || '',
+        demo: !!obj.demo,
+        persons: obj.persons
+      };
+      return {
+        sections: { 'tree.data': { ver: '', data: data } },
+        notes: ['识别为族谱数据（persons ' + Object.keys(obj.persons).length + ' 人），将作为「族谱」分区导入']
+      };
+    }
+    return null;
+  }
+
+  function countOf(data) {
+    if (data && typeof data === 'object') {
+      if (Array.isArray(data)) return data.length;
+      if (Array.isArray(data.persons)) return data.persons.length;
+      if (data.persons && typeof data.persons === 'object') return Object.keys(data.persons).length;
+      return Object.keys(data).length;
+    }
+    return '-';
   }
 
   $('btnCheck').onclick = function () {
@@ -110,26 +164,29 @@
     reader.onload = function () {
       try {
         var obj = JSON.parse(reader.result);
-        var names = obj.sections ? Object.keys(obj.sections) : [];
-        if (obj.app !== 'mini-family' || names.length === 0) throw new Error('结构不符');
+        var parsed = parseSections(obj);
+        if (!parsed) throw new Error('结构不符（未找到 sections 或 persons）');
+        payload = parsed;
+        var names = Object.keys(parsed.sections);
         var html = '文件：<b>' + f.name + '</b>（' + f.size + ' 字节）<br>';
         names.forEach(function (n) {
-          var s = obj.sections[n];
-          var d = s && s.data;
-          var count = d && typeof d === 'object' && !Array.isArray(d) ? Object.keys(d).length : (Array.isArray(d) ? d.length : '-');
-          html += '<div class="sec"><span>' + n + '</span><b>' + count + ' 条 · seq ' + (s.seq || 1) + '</b></div>';
+          var s = parsed.sections[n];
+          var count = countOf(s.data);
+          html += '<div class="sec"><input type="checkbox" checked id="ck-' + n + '">' +
+            '<span class="nm"><label for="ck-' + n + '">' + n + '</label></span>' +
+            '<span class="meta">' + count + ' 条</span></div>';
         });
+        if (parsed.notes.length) html += '<div class="note">' + parsed.notes.join('<br>') + '</div>';
         var fi = $('fileInfo');
         fi.style.display = 'block';
         fi.innerHTML = html;
-        payload = obj;
         $('btnGo').disabled = false;
-        msg('文件解析成功，可以推送。', true);
+        msg('文件解析成功。勾选要导入的分区（不勾的不会写入服务器）。', true);
       } catch (e) {
         payload = null;
         $('btnGo').disabled = true;
         $('fileInfo').style.display = 'none';
-        msg('文件解析失败：' + e.message + '。请选择小家庭分区格式的 JSON。', false);
+        msg('文件解析失败：' + e.message + '。请选择小家庭分区格式或族谱导出格式的 JSON。', false);
       }
     };
     reader.readAsText(f, 'utf-8');
@@ -137,6 +194,12 @@
 
   $('btnGo').onclick = function () {
     if (!payload) return;
+    var picked = {};
+    Object.keys(payload.sections).forEach(function (n) {
+      var ck = $('ck-' + n);
+      if (!ck || ck.checked) picked[n] = payload.sections[n];
+    });
+    if (!Object.keys(picked).length) { msg('请至少勾选一个分区。', false); return; }
     var btn = this;
     btn.disabled = true;
     btn.textContent = '推送中…';
@@ -144,21 +207,42 @@
     fetch(baseUrl() + '/api/data', {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' }, // 简单请求，免 CORS 预检
-      body: JSON.stringify({ app: 'mini-family', sections: payload.sections })
+      body: JSON.stringify({ app: 'mini-family', sections: picked })
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (!res || !res.ok) throw new Error((res && res.error) || '服务器拒绝');
       var parts = [];
       var seqs = res.seqs || {};
-      Object.keys(payload.sections).forEach(function (n) {
-        parts.push(n + ' → seq ' + (seqs[n] !== undefined ? seqs[n] : '未变（服务器已有更新数据）'));
+      Object.keys(picked).forEach(function (n) {
+        parts.push(n + ' → 已写入（seq ' + (seqs[n] !== undefined ? seqs[n] : '-') + '）');
       });
-      msg('导入成功！\n' + parts.join('\n') + '\n现在打开小家庭即可看到数据。', true);
+      msg('导入成功，其他分区未受影响！\n' + parts.join('\n') + '\n打开小家庭各端会自动同步到刚导入的数据。', true);
     }).catch(function (e) {
       msg('导入失败：' + e.message, false);
     }).finally(function () {
       btn.disabled = false;
       btn.textContent = '推送到 NAS';
     });
+  };
+
+  $('btnBak').onclick = function () {
+    var btn = this;
+    btn.disabled = true;
+    msg('正在拉取 NAS 当前数据…', true);
+    fetch(baseUrl() + '/api/data', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.app) throw new Error('不是小家庭数据');
+      var blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      var t = new Date(), pad = function (x) { return (x < 10 ? '0' : '') + x; };
+      a.download = 'mini-family-backup-' + t.getFullYear() + pad(t.getMonth() + 1) + pad(t.getDate()) +
+        '-' + pad(t.getHours()) + pad(t.getMinutes()) + '.json';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+      var n = d.sections ? Object.keys(d.sections).length : 0;
+      msg('备份完成：当前 NAS 共 ' + n + ' 个分区，已下载到本地。', true);
+    }).catch(function (e) {
+      msg('备份失败：' + e.message, false);
+    }).finally(function () { btn.disabled = false; });
   };
 })();
 </script>
