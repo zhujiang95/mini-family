@@ -1,4 +1,4 @@
-# mini-family fpk build script (Feiniu fnOS app package)
+﻿# mini-family fpk build script (Feiniu fnOS app package)
 # Usage: powershell -ExecutionPolicy Bypass -File build-fpk.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -95,14 +95,30 @@ Push-Location $Root
 Pop-Location
 if ($LASTEXITCODE -ne 0) { throw "fnpack build failed" }
 
-# 6. Locate produced fpk and move it into dist
-$Produced = Get-ChildItem $FpkDir -Filter *.fpk -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $Produced) { $Produced = Get-ChildItem $Root -Filter *.fpk | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }
+# 5.5 Self-embed the fpk into www/apk, then repack:
+# server.py 启动/热更新检查时会把 www/apk 下的 *.apk/*.fpk 归档进 NAS「应用文件」区
+# 数据目录 installers/，因此把整包 fpk 也随包带上去，备份数据目录即含全部历史安装包。
+$Ver = ((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -match '^version=(.+?)\s*$' }) -replace '^version=', '')
+$FpkName = 'mini-family_v' + $Ver + '.fpk'
+$Produced = @(Get-ChildItem $FpkDir -Filter *.fpk -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)[0]
+if (-not $Produced) { $Produced = @(Get-ChildItem $Root -Filter *.fpk | Sort-Object LastWriteTime -Descending)[0] }
 if (-not $Produced) { throw "fpk not found after build" }
+New-Item -ItemType Directory -Force -Path (Join-Path $Www 'apk') | Out-Null
+Copy-Item $Produced.FullName (Join-Path (Join-Path $Www 'apk') $FpkName) -Force
+Move-Item $Produced.FullName (Join-Path $Dist $FpkName) -Force   # 移出源目录避免二次打包嵌套
+Write-Host "Self-embedded $FpkName into www/apk, repacking..."
+Push-Location $Root
+& $Fnpack build --nosign -d $FpkDir
+Pop-Location
+if ($LASTEXITCODE -ne 0) { throw "fnpack repack failed" }
+
+# 6. Locate final fpk and move it into dist
+$Produced = @(Get-ChildItem $FpkDir -Filter *.fpk -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)[0]
+if (-not $Produced) { $Produced = @(Get-ChildItem $Root -Filter *.fpk | Sort-Object LastWriteTime -Descending)[0] }
+if (-not $Produced) { throw "fpk not found after repack" }
 
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
-$Ver = ((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -match '^version=(.+?)\s*$' }) -replace '^version=', '')
-$Target = Join-Path $Dist ('mini-family_v' + $Ver + '.fpk')
+$Target = Join-Path $Dist $FpkName
 Move-Item $Produced.FullName $Target -Force
 Write-Host "=== Build done ==="
 Get-Item $Target | Select-Object FullName, Length
