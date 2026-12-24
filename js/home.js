@@ -755,14 +755,13 @@
   let pendingImport = null; // 已解析待确认的备份数据
 
   function apiBase() {
-    const s = (XJ.getServer() || '').replace(/\/+$/, '');
-    if (!s) { toast('请先填写 NAS 地址并保存'); return ''; }
-    return s;
+    // 留空 = 同源本机模式：页面由 server.py（局域网直连 / fnOS 反代 / FN Connect 域名）托管时，
+    // 请求走当前访问域名，外网远程域名场景也能用（避免 HTTPS→HTTP 混合内容拦截）
+    return (XJ.getServer() || '').replace(/\/+$/, '');
   }
 
   function exportBackup() {
     const base = apiBase();
-    if (!base) return;
     $('bk-status').textContent = '正在导出…';
     fetch(base + '/api/data').then(r => r.json()).then(j => {
       const n = Object.keys((j && j.sections) || {}).length;
@@ -806,13 +805,7 @@
   }
 
   function confirmImport() {
-    const base = apiBase();
-    if (!base) {
-      $('bk-status').textContent = '尚未配置 NAS 服务器地址：请先在上方填写服务器地址并保存，再重新导入';
-      toast('请先配置 NAS 地址');
-      resetImportBtn();
-      return;
-    }
+    const base = apiBase(); // 留空 = 同源本机模式（fetch 相对路径）
     $('bk-status').textContent = '导入中…';
     fetch(base + '/api/data', {
       method: 'POST',
