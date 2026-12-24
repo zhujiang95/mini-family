@@ -807,7 +807,12 @@
 
   function confirmImport() {
     const base = apiBase();
-    if (!base) { resetImportBtn(); return; }
+    if (!base) {
+      $('bk-status').textContent = '尚未配置 NAS 服务器地址：请先在上方填写服务器地址并保存，再重新导入';
+      toast('请先配置 NAS 地址');
+      resetImportBtn();
+      return;
+    }
     $('bk-status').textContent = '导入中…';
     fetch(base + '/api/data', {
       method: 'POST',
