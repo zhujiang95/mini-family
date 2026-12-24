@@ -403,7 +403,9 @@
   const MIRROR_KEYS = {
     'exp.items': 'xj_mirror_ex',
     'cal.anniversary': 'xj_mirror_anniv',
-    'cal.birthday': 'xj_mirror_bd'
+    'cal.birthday': 'xj_mirror_bd',
+    'recipe.recipes': 'xj_mirror_fr',
+    'recipe.week': 'xj_mirror_frw'
   };
 
   // 注册只读镜像分区：服务器数据落到主页键，供倒计时零依赖展示
@@ -550,6 +552,60 @@
     });
   }
 
+  // ---------- 今日菜谱（读家庭菜谱模块本地数据 + 服务器镜像，只读展示；点击跳模块详情） ----------
+  // ISO-8601 周号（与家庭菜谱 store.weekKeyFor 同算法）：周四所在年为周年，周一为一周起点
+  function isoWeekKey(d) {
+    const t = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    t.setDate(t.getDate() + 4 - (t.getDay() || 7));
+    const y0 = new Date(t.getFullYear(), 0, 1);
+    const wk = Math.ceil((((t - y0) / 864e5) + 1) / 7);
+    return t.getFullYear() + '-W' + String(wk).padStart(2, '0');
+  }
+
+  // 本周排菜记录：周记录 id 恒为「固定」多周并存，不能走 mergeSource（按 id 去重），
+  // 改按 weekKey 匹配，镜像与模块本地取 ts 最新的一条
+  function todayWeekPlan() {
+    const wKey = isoWeekKey(new Date());
+    const dow = String(new Date().getDay() || 7); // 家庭菜谱 '1'=周一 … '7'=周日
+    let rec = null;
+    [MIRROR_KEYS['recipe.week'], 'fr_week_v1'].forEach(key => {
+      readJSON(key, []).forEach(w => {
+        if (w && w.weekKey === wKey && w.week && (!rec || (w.ts || 0) >= (rec.ts || 0))) rec = w;
+      });
+    });
+    return { dow: dow, week: rec ? rec.week : null };
+  }
+
+  function renderRecipe() {
+    const body = $('recipe-body');
+    if (!body) return;
+    const plan = todayWeekPlan();
+    const rmap = new Map(); // 菜谱 id → 菜谱（本地优先，镜像兜底）
+    (readJSON(MIRROR_KEYS['recipe.recipes'], []) || []).forEach(r => { if (r && r.id) rmap.set(r.id, r); });
+    (readJSON('fr_recipes_v1', []) || []).forEach(r => { if (r && r.id) rmap.set(r.id, r); });
+    if (!rmap.size) {
+      body.innerHTML = '<div class="cd-empty">还没有录入菜谱，去「家庭菜谱」添加</div>';
+      return;
+    }
+    const meals = [['breakfast', '🌅 早'], ['lunch', '☀️ 午'], ['dinner', '🌙 晚']];
+    body.innerHTML = meals.map(m => {
+      const rid = plan.week && plan.week[plan.dow] ? plan.week[plan.dow][m[0]] : '';
+      const r = rid ? rmap.get(rid) : null;
+      return '<div class="rc-row' + (r ? ' has' : '') + '"' + (r ? ' data-rid="' + esc(r.id) + '"' : '') + '>' +
+        '<span class="rc-meal">' + m[1] + '</span>' +
+        '<span class="rc-name">' + (r ? esc((r.emoji ? r.emoji + ' ' : '') + r.name) : '<em>未排</em>') + '</span>' +
+        (r ? '<span class="rc-go">›</span>' : '') + '</div>';
+    }).join('');
+    if (!body._rcBound) {
+      body._rcBound = true;
+      body.addEventListener('click', e => {
+        const row = e.target.closest('.rc-row.has');
+        if (!row) return;
+        location.href = 'modules/family-recipe/index.html?recipe=' + encodeURIComponent(row.dataset.rid);
+      });
+    }
+  }
+
   // ---------- 卡片折叠（黄历/倒计时；点标题或右侧箭头切换，状态持久化） ----------
   const CARD_FOLD_KEY = 'xj_card_fold'; // {"almanac":false,"countdown":false}
 
@@ -567,14 +623,14 @@
   // 初始化渲染时按存档应用折叠态（.folded 由 CSS 隐藏卡片主体、旋转箭头）
   function applyCardFold() {
     const st = loadCardFold();
-    ['almanac', 'countdown'].forEach(k => {
+    ['almanac', 'countdown', 'recipe'].forEach(k => {
       const sec = $(k + '-card');
       if (sec) sec.classList.toggle('folded', !!st[k]);
     });
   }
 
   function bindCardFold() {
-    ['almanac', 'countdown'].forEach(k => {
+    ['almanac', 'countdown', 'recipe'].forEach(k => {
       const sec = $(k + '-card');
       const title = sec && sec.querySelector('.card-title');
       if (!title || title._foldBound) return;
@@ -622,7 +678,7 @@
   window.XJWidget = { push: pushWidgetData };
 
   // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低），末尾顺带推送小组件
-  function refreshAll() { refreshBadges(); renderCountdown(); XJWidget.push(); }
+  function refreshAll() { refreshBadges(); renderCountdown(); renderRecipe(); XJWidget.push(); }
 
   // ---------- 设置弹层 ----------
   function openSettings() {

@@ -62,7 +62,8 @@ body {
 .card.folded .btn-fold { transform: rotate(-90deg); }
 .card.folded .card-title { margin-bottom: 0; }
 .card.folded #almanac-body,
-.card.folded #countdown-body { display: none; }
+.card.folded #countdown-body,
+.card.folded #recipe-body { display: none; }
 
 /* ===== 倒计时卡片 ===== */
 #countdown-body { display: flex; flex-direction: column; gap: 2px; }
@@ -80,6 +81,19 @@ body {
 .cd-item.over .cd-days { color: var(--ji); }
 .cd-item.over .cd-name { color: var(--ji); }
 .cd-empty { font-size: 13px; color: var(--text-muted); padding: 6px 0; }
+
+/* 今日菜谱 */
+.rc-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 4px; border-radius: 10px; font-size: 14px;
+}
+.rc-row + .rc-row { border-top: 1px solid var(--border); }
+.rc-meal { flex: none; width: 52px; font-size: 13px; color: var(--text-muted); }
+.rc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-name em { font-style: normal; font-size: 12px; color: var(--text-muted); }
+.rc-row.has { cursor: pointer; }
+.rc-row.has:active { background: var(--hover, rgba(127, 127, 127, 0.1)); }
+.rc-go { flex: none; color: var(--text-muted); font-size: 15px; }
 
 /* 黄历 */
 .almanac-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
