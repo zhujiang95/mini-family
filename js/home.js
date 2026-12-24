@@ -167,10 +167,14 @@
     const dock = $('dock');
     const expanded = dockExpanded();
     const list = orderedModules();
-    dock.classList.toggle('expanded', expanded);
     dock.innerHTML = '';
-    // 收起态只显示前 8 个（两行×4）；展开态显示全部模块
-    (expanded ? list : list.slice(0, 8)).forEach(mod => {
+    const total = list.length;
+    // 折叠是为窄屏省高度设计的：两行以内放得下全部模块时始终全展示、不显示展开按钮
+    const cols = dockCols();
+    const fits = cols * 2 >= total;
+    const showAll = fits || expanded;
+    dock.classList.toggle('expanded', showAll);
+    (showAll ? list : list.slice(0, cols * 2)).forEach(mod => {
       const btn = document.createElement('button');
       btn.className = 'dock-item';
       btn.dataset.id = mod.id;
@@ -183,12 +187,21 @@
       dock.appendChild(btn);
     });
     refreshBadges();
-    updateDockMore(list.length, expanded);
+    updateDockMore(total, expanded, fits);
     bindDockEdit(dock);
   }
 
+  // 当前列数：grid auto-fill 随容器宽度自适应，computed style 可直接读出实际轨道数
+  function dockCols() {
+    try {
+      const cols = getComputedStyle($('dock')).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
+      if (cols > 0) return cols;
+    } catch (e) { /* 忽略 */ }
+    return 4; // 读不到按手机 4 列兜底
+  }
+
   // #dock 下方一行展开/收起指示按钮：点它切换，宫格上下滑手势也能切换
-  function updateDockMore(total, expanded) {
+  function updateDockMore(total, expanded, fits) {
     let btn = $('dock-more');
     if (!btn) {
       btn = document.createElement('button');
@@ -197,6 +210,8 @@
       btn.addEventListener('click', () => setDockExpanded(!dockExpanded(), true));
       $('dock').after(btn); // 插在 #dock 之后、#version 之前
     }
+    if (fits) { btn.style.display = 'none'; return; } // 两行内放得下：不显示展开/收起
+    btn.style.display = '';
     btn.textContent = expanded ? '∧ 收起' : '∨ 展开全部 (' + total + ')';
   }
 
@@ -828,6 +843,12 @@
     bindCardFold();   // 点击标题/箭头切换折叠
     bindAlmanacTerms(); // 黄历词条点击弹解释
     initCdRange();      // 倒计时卡片范围下拉（与设置弹层同键同步）
+    // 窗口宽度变化时按新列数重排宫格（宽屏放得下就全展示、窄屏恢复折叠）
+    if (!window._dockResizeBound) {
+      window._dockResizeBound = true;
+      let rt = null;
+      window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderDock, 120); });
+    }
     $('alm-mask').addEventListener('click', closeAlmSheet);
     $('alm-close').addEventListener('click', closeAlmSheet);
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
