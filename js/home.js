@@ -56,15 +56,47 @@
       const ji = lunar.getDayJi() || [];
       body.innerHTML =
         '<div class="almanac-col yi"><div class="col-tag">宜</div>' +
-        '<div class="col-list">' + esc(listText(yi)) + '</div></div>' +
+        '<div class="col-list">' + termSpans(yi, 'yi') + '</div></div>' +
         '<div class="almanac-col ji"><div class="col-tag">忌</div>' +
-        '<div class="col-list">' + esc(listText(ji)) + '</div></div>';
+        '<div class="col-list">' + termSpans(ji, 'ji') + '</div></div>';
     } catch (e) {
       body.innerHTML = '<div class="almanac-col"><div class="col-list">黄历数据不可用</div></div>';
     }
   }
 
-  function listText(arr) { return arr.length ? arr.join(' ') : '—'; }
+  // 词条渲染成可点击 span（data-term 存词、data-kind 存宜/忌），空列表仍显示 '—' 纯文本
+  function termSpans(arr, kind) {
+    if (!arr || !arr.length) return '—';
+    return arr.map(t =>
+      '<span class="ym" data-term="' + esc(t) + '" data-kind="' + kind + '">' + esc(t) + '</span>'
+    ).join(' ');
+  }
+
+  // ---------- 黄历词条解释弹层（事件委托 + 自绘弹层，写法同设置弹层） ----------
+  function bindAlmanacTerms() {
+    $('almanac-body').addEventListener('click', e => {
+      const el = e.target.closest('.ym');
+      if (!el) return;
+      openAlmSheet(el.dataset.term, el.dataset.kind);
+    });
+  }
+
+  function openAlmSheet(term, kind) {
+    $('alm-term').textContent = term;
+    const k = $('alm-kind');
+    k.textContent = kind === 'ji' ? '忌' : '宜';
+    k.classList.toggle('ji', kind === 'ji');
+    k.classList.toggle('yi', kind !== 'ji');
+    const dict = window.XJAlmanacDict || {};
+    $('alm-exp').textContent = dict[term] || '传统黄历术语，本辞典暂未收录解释。';
+    $('alm-mask').classList.remove('hidden');
+    $('alm-sheet').classList.remove('hidden');
+  }
+
+  function closeAlmSheet() {
+    $('alm-mask').classList.add('hidden');
+    $('alm-sheet').classList.add('hidden');
+  }
   function esc(s) {
     return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
@@ -503,6 +535,21 @@
       '</div>').join('');
   }
 
+  // ---------- 倒计时显示范围（卡片右上角下拉，与设置弹层共用 xj_cd_window） ----------
+  // 取值与设置弹层 sel-cdwindow 完全一致：30/90/180/365/0（0=全部）。
+  function initCdRange() {
+    const sel = $('cd-range');
+    if (!sel) return;
+    sel.value = String(XJ.getCdWindow()); // 初始化按存量值选中
+    $('sel-cdwindow').value = sel.value;
+    sel.addEventListener('change', () => {
+      XJ.setCdWindow(sel.value);           // 写同一存储键，立即生效
+      $('sel-cdwindow').value = sel.value; // 同步到设置弹层旧下拉
+      renderCountdown();                   // 触发现有重渲染
+      XJWidget.push();
+    });
+  }
+
   // ---------- 卡片折叠（黄历/倒计时；点标题或右侧箭头切换，状态持久化） ----------
   const CARD_FOLD_KEY = 'xj_card_fold'; // {"almanac":false,"countdown":false}
 
@@ -532,7 +579,8 @@
       const title = sec && sec.querySelector('.card-title');
       if (!title || title._foldBound) return;
       title._foldBound = true;
-      title.addEventListener('click', () => {
+      title.addEventListener('click', e => {
+        if (e.target.closest('.cd-range')) return; // 卡内下拉框操作不冒泡触发折叠
         const st = loadCardFold();
         st[k] = !st[k]; // 点整块标题（含右侧 .btn-fold，冒泡到此）都切换
         saveCardFold(st);
@@ -581,6 +629,7 @@
     $('inp-server').value = XJ.getServer();
     fillCitySelect(XJ.getCity().name);
     $('sel-cdwindow').value = String(XJ.getCdWindow());
+    $('cd-range').value = $('sel-cdwindow').value; // 卡片下拉同步存量值
     $('sel-theme').value = XJ.getTheme();
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
@@ -612,6 +661,7 @@
     const city = XJ.CITIES.find(c => c.name === name) || XJ.CITIES[0];
     XJ.setCity(city);
     XJ.setCdWindow($('sel-cdwindow').value);
+    $('cd-range').value = $('sel-cdwindow').value; // 设置保存后同步卡片下拉
     XJ.setTheme($('sel-theme').value); // 外观变化 → theme.js 监听 xjthemechange 即时切换
     closeSettings();
     toast('已保存');
@@ -720,6 +770,10 @@
     renderCountdown();
     applyCardFold();  // 按存档应用黄历/倒计时卡片折叠态
     bindCardFold();   // 点击标题/箭头切换折叠
+    bindAlmanacTerms(); // 黄历词条点击弹解释
+    initCdRange();      // 倒计时卡片范围下拉（与设置弹层同键同步）
+    $('alm-mask').addEventListener('click', closeAlmSheet);
+    $('alm-close').addEventListener('click', closeAlmSheet);
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
     XJSync.init();                 // 主页也轮询：未打开过模块的设备同样有数据
     $('btn-settings').addEventListener('click', openSettings);

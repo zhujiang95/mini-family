@@ -87,6 +87,45 @@ body {
 .almanac-col.yi .col-tag { color: var(--yi); }
 .almanac-col.ji .col-tag { color: var(--ji); }
 .almanac-col .col-list { font-size: 13px; line-height: 1.7; color: var(--text); }
+/* 可点击词条：虚线下划线提示可点 */
+.ym {
+  cursor: pointer;
+  text-decoration: underline dashed var(--text-muted);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.ym:active { color: var(--zhu); }
+
+/* 黄历词条解释弹层（对齐 #settings-sheet 的观感） */
+#alm-mask {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 90;
+}
+#alm-sheet {
+  position: fixed; left: 16px; right: 16px; bottom: 0; z-index: 91;
+  background: var(--card); border-radius: 20px 20px 0 0;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  max-height: 60dvh; overflow-y: auto;
+}
+#alm-sheet .sheet-title { margin-bottom: 8px; }
+.alm-sheet-kind { text-align: center; margin-bottom: 12px; }
+.alm-kind {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 26px; height: 22px; padding: 0 8px; border-radius: 999px;
+  font-size: 13px; font-weight: 600; color: #fff;
+}
+.alm-kind.yi { background: var(--yi); }
+.alm-kind.ji { background: var(--ji); }
+#alm-exp { font-size: 15px; line-height: 1.7; color: var(--text); text-align: center; }
+html[data-theme="dark"] #alm-mask { background: rgba(0, 0, 0, 0.55); }
+
+/* 倒计时卡片右上角显示范围下拉（小巧，嵌在标题行） */
+.cd-range {
+  margin-left: auto; height: 26px; padding: 0 4px; max-width: 92px;
+  font-size: 12px; font-family: inherit; color: var(--text-muted);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+}
+.card-title .cd-range + .btn-fold { margin-left: 0; flex: none; }
 
 /* ===== 底部模块宫格 ===== */
 #dock-wrap { padding: 0 12px calc(10px + env(safe-area-inset-bottom)); }

@@ -54,8 +54,15 @@ if ($ApkVerName -and $ApkVerCode) {
     if (Test-Path $ApkDir) { Remove-Item $ApkDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $ApkDir | Out-Null
     Copy-Item $ApkSrc (Join-Path $ApkDir $ApkName) -Force
-    @{ versionCode = [int]$ApkVerCode; versionName = $ApkVerName; apkUrl = 'apk/' + $ApkName } |
-      ConvertTo-Json -Compress | Set-Content -Encoding ASCII (Join-Path $Www 'version.json')
+    # whatsnew.txt（多行更新说明）随 version.json 发布；无此文件则不写字段，弹窗退回一句话文案
+    $Obj = @{ versionCode = [int]$ApkVerCode; versionName = $ApkVerName; apkUrl = 'apk/' + $ApkName }
+    $WhatsnewPath = Join-Path $Root 'fpk\whatsnew.txt'
+    if (Test-Path $WhatsnewPath) {
+      $Whatsnew = ((Get-Content $WhatsnewPath -Raw -Encoding UTF8) -replace "`r`n", "`n").Trim()
+      if ($Whatsnew) { $Obj.whatsnew = $Whatsnew }
+    }
+    $Json = $Obj | ConvertTo-Json -Compress
+    [System.IO.File]::WriteAllText((Join-Path $Www 'version.json'), $Json, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "OTA package embedded: $ApkName (versionCode $ApkVerCode)"
   } else {
     Write-Host "WARN: OTA APK missing ($ApkName); run android\build-apk.ps1 first. version.json not written."
