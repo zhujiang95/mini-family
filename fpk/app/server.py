@@ -20,11 +20,10 @@
 #   GET /api/photo?src=<相对路径>&th=<最长边> → 原图/缩略图字节流；th 1..2000 时
 #   尝试 PIL 缩略（JPEG q=80），无 PIL 或失败回退原图。仅 GET，其余方法 405。
 #
-# 安装包归档（安装包历史自持，便于整目录备份）：
+# 安装包归档（只保留最新，便于整目录备份）：
 #   启动时 + 每次 GET /version.json（手机热更新检查）时，把 www/apk 下的 *.apk/*.fpk
-#   同步复制到 <数据目录>/installers/（同名且同字节数则跳过，只增不删）。
-#   数据目录即飞牛「应用文件」区（/volN/@appshare/mini-family），备份该目录即同时
-#   带走全部历史版本安装包。
+#   同步复制到 <数据目录>/installers/（同名同字节数则跳过），并删除归档目录里
+#   不在当前包内的旧版本文件——历史安装包不在 NAS 沉淀，备份目录始终只有最新包。
 import io
 import json
 import mimetypes
@@ -110,18 +109,18 @@ def migrate_legacy_data():
 
 
 def sync_installers():
-    # 安装包归档：www/apk 下的 *.apk/*.fpk → <数据目录>/installers/。
-    # 同名且同字节数跳过，内容变了（新版本）覆盖，旧版本文件保留（只增不删）。
-    # 任何失败静默吞掉（归档失败不影响数据服务）。
+    # 安装包归档：www/apk 下的 *.apk/*.fpk → <数据目录>/installers/，只保留最新。
+    # 同名同字节数跳过，新版本覆盖；归档目录里不在当前包内的旧文件直接删除
+    # （历史版本不沉淀 NAS，需要时从构建机 dist/GitHub 找）。任何失败静默吞掉。
     src_dir = os.path.join(WWWDIR, 'apk')
     dst_dir = os.path.join(DATA_ROOT, 'installers')
     try:
         names = [n for n in os.listdir(src_dir)
                  if n.lower().endswith(('.apk', '.fpk')) and not n.endswith('.tmp')]
     except OSError:
-        return []
+        return [], []
     if not _ensure_dir(dst_dir):
-        return []
+        return [], []
     copied = []
     for n in names:
         src, dst = os.path.join(src_dir, n), os.path.join(dst_dir, n)
@@ -132,7 +131,16 @@ def sync_installers():
             copied.append(n)
         except OSError:
             continue
-    return copied
+    removed = []
+    try:
+        keep = set(names)
+        for n in os.listdir(dst_dir):
+            if n not in keep:
+                os.remove(os.path.join(dst_dir, n))
+                removed.append(n)
+    except OSError:
+        pass
+    return copied, removed
 
 
 def scan_storage_dirs():
@@ -456,7 +464,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '1.3.0', 'req_path': self.path,
+                'version': '1.3.1', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -588,9 +596,10 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     migrate_legacy_data()
-    _archived = sync_installers()
-    if _archived:
-        print('installers archived: %s' % ', '.join(_archived), flush=True)
+    _copied, _removed = sync_installers()
+    if _copied or _removed:
+        print('installers synced: +%s -%s' % (', '.join(_copied) or '-', ', '.join(_removed) or '-'),
+              flush=True)
     httpd = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
     print('serving %s on port %d, data file: %s' % (WWWDIR, PORT, DATA_FILE), flush=True)
     httpd.serve_forever()

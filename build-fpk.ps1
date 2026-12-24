@@ -120,5 +120,14 @@ if (-not $Produced) { throw "fpk not found after repack" }
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 $Target = Join-Path $Dist $FpkName
 Move-Item $Produced.FullName $Target -Force
+
+# 7. Prune dist: keep only the current version's installers (apk/idsig + this fpk)
+$ApkBase = 'mini-family-v' + $ApkVerName
+Get-ChildItem $Dist -File | Where-Object {
+  ($_.Name -like 'mini-family-v*.apk' -or $_.Name -like 'mini-family-v*.apk.idsig' -or
+   $_.Name -like 'mini-family_v*.fpk') -and
+  $_.Name -notlike ($ApkBase + '*') -and $_.Name -ne $FpkName
+} | Remove-Item -Force
+Write-Host "dist pruned: kept only current-version installers"
 Write-Host "=== Build done ==="
 Get-Item $Target | Select-Object FullName, Length
