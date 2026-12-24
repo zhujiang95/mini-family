@@ -1,4 +1,4 @@
-# One-shot APK build script (aapt + javac + d8 + apksigner, no Gradle needed)
+﻿# One-shot APK build script (aapt + javac + d8 + apksigner, no Gradle needed)
 # Usage: powershell -ExecutionPolicy Bypass -File android\build-apk.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -82,6 +82,14 @@ $VerName = if ($Manifest -match 'android:versionName="([^"]+)"') { $Matches[1] }
 $Apk = Join-Path $Dist ('mini-family-v' + $VerName + '.apk')
 & "$BT\apksigner.bat" sign --ks $Keystore --ks-pass pass:xjt123456 `
     --ks-key-alias xiaojiating --out $Apk $Aligned
+
+# 6. Prune dist: keep only the current version's apk/idsig (workspace spec 4.2)
+$ApkBase = 'mini-family-v' + $VerName
+Get-ChildItem $Dist -File | Where-Object {
+  ($_.Name -like 'mini-family-v*.apk' -or $_.Name -like 'mini-family-v*.apk.idsig') -and
+  $_.Name -notlike ($ApkBase + '*')
+} | Remove-Item -Force
+Write-Host ("dist pruned: kept only " + $ApkBase + ".apk/.idsig")
 
 Write-Host "=== Build done ==="
 Get-Item $Apk | Select-Object FullName, Length
