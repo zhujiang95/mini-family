@@ -19,6 +19,12 @@
 #   photos_root.txt（单行绝对路径），缺失则用 <server.py目录>/photos（自动创建）。
 #   GET /api/photo?src=<相对路径>&th=<最长边> → 原图/缩略图字节流；th 1..2000 时
 #   尝试 PIL 缩略（JPEG q=80），无 PIL 或失败回退原图。仅 GET，其余方法 405。
+#
+# 安装包归档（安装包历史自持，便于整目录备份）：
+#   启动时 + 每次 GET /version.json（手机热更新检查）时，把 www/apk 下的 *.apk/*.fpk
+#   同步复制到 <数据目录>/installers/（同名且同字节数则跳过，只增不删）。
+#   数据目录即飞牛「应用文件」区（/volN/@appshare/mini-family），备份该目录即同时
+#   带走全部历史版本安装包。
 import io
 import json
 import mimetypes
@@ -101,6 +107,32 @@ def migrate_legacy_data():
             except Exception as e:
                 print('legacy migrate failed: %s' % e, flush=True)
     return None
+
+
+def sync_installers():
+    # 安装包归档：www/apk 下的 *.apk/*.fpk → <数据目录>/installers/。
+    # 同名且同字节数跳过，内容变了（新版本）覆盖，旧版本文件保留（只增不删）。
+    # 任何失败静默吞掉（归档失败不影响数据服务）。
+    src_dir = os.path.join(WWWDIR, 'apk')
+    dst_dir = os.path.join(DATA_ROOT, 'installers')
+    try:
+        names = [n for n in os.listdir(src_dir)
+                 if n.lower().endswith(('.apk', '.fpk')) and not n.endswith('.tmp')]
+    except OSError:
+        return []
+    if not _ensure_dir(dst_dir):
+        return []
+    copied = []
+    for n in names:
+        src, dst = os.path.join(src_dir, n), os.path.join(dst_dir, n)
+        try:
+            if os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(src):
+                continue
+            shutil.copy2(src, dst)
+            copied.append(n)
+        except OSError:
+            continue
+    return copied
 
 
 def scan_storage_dirs():
@@ -402,6 +434,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split('?')[0]
+        if path == '/version.json':
+            sync_installers()  # 手机热更新检查时顺带归档 www/apk 安装包（失败不影响响应）
         if path == '/api/data':
             with LOCK:
                 state = load_state()
@@ -414,9 +448,15 @@ class Handler(SimpleHTTPRequestHandler):
             from urllib.parse import urlparse as _uq, parse_qs as _pq
             if _pq(_uq(self.path).query).get('scan'):
                 scan = scan_storage_dirs()
+            _inst_dir = os.path.join(DATA_ROOT, 'installers')
+            try:
+                _installers = {n: os.path.getsize(os.path.join(_inst_dir, n))
+                               for n in os.listdir(_inst_dir)}
+            except OSError:
+                _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '1.2.0', 'req_path': self.path,
+                'version': '1.3.0', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -424,6 +464,8 @@ class Handler(SimpleHTTPRequestHandler):
                 'data_root_detail': DATA_ROOT_DETAIL,
                 'data_exists': os.path.exists(DATA_FILE),
                 'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
+                'installers_dir': os.path.join(DATA_ROOT, 'installers'),
+                'installers': _installers,
                 'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s) and os.path.abspath(s) != os.path.abspath(DATA_FILE)],
                 'sections': len(secs),
                 'scan': scan,
@@ -546,6 +588,9 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     migrate_legacy_data()
+    _archived = sync_installers()
+    if _archived:
+        print('installers archived: %s' % ', '.join(_archived), flush=True)
     httpd = ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
     print('serving %s on port %d, data file: %s' % (WWWDIR, PORT, DATA_FILE), flush=True)
     httpd.serve_forever()
