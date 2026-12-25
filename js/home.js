@@ -757,6 +757,31 @@
     btn.classList.remove('primary');
   }
 
+  // ---------- 自绘 overlay 滚动条（微信风格：4px 细条悬浮零占位，滚动显示、停 0.8s 淡出） ----------
+  function initSbar(el) {
+    if (!el || el._sbar) return;
+    const bar = document.createElement('span');
+    bar.className = 'xj-sbar';
+    el.appendChild(bar);
+    el._sbar = bar;
+    let hideT = null;
+    function paint() {
+      const sc = el.scrollHeight, cl = el.clientHeight;
+      if (sc <= cl + 1) { bar.classList.remove('show'); return; }
+      const h = Math.max(28, Math.round(cl * cl / sc)); // 条高≈视口占比，最小 28px
+      const y = el.scrollTop * (cl - h) / (sc - cl);
+      bar.style.height = h + 'px';
+      bar.style.top = (el.scrollTop + y) + 'px'; // absolute 随内容滚动，补 scrollTop 钉在视口位置
+      bar.classList.add('show');
+      clearTimeout(hideT);
+      hideT = setTimeout(() => bar.classList.remove('show'), 800);
+    }
+    el.addEventListener('scroll', paint, { passive: true });
+    window.addEventListener('resize', paint);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(paint).observe(el);
+    paint();
+  }
+
   // ---------- 初始化 ----------
   function init() {
     document.querySelectorAll('.ver-num').forEach(el => { el.textContent = XJ.VERSION; });
@@ -764,6 +789,8 @@
     renderAlmanac();
     renderWeather();
     renderDock();
+    initSbar($('cards')); // 自绘滚动条：主内容区 + 应用坞（原生条零占位隐藏）
+    initSbar($('dock'));
     renderCountdown();
     applyCardFold();  // 按存档应用黄历/倒计时卡片折叠态
     bindCardFold();   // 点击标题/箭头切换折叠
