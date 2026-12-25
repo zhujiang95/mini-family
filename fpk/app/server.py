@@ -232,6 +232,30 @@ def save_state(state):
     os.replace(tmp, DATA_FILE)  # 原子替换，避免写一半被读到
 
 
+SNAPSHOT_KEEP = 5  # 导入快照保留份数
+
+
+def snapshot_before_import(state):
+    """写入分区前快照当前数据 → var/data.json.bak-<时间>，保留最近 SNAPSHOT_KEEP 份。
+    任何分区写入（含设备端同步推送）都会先留底，误导入可从这里整包恢复。"""
+    try:
+        if not (state.get('sections') or {}):
+            return None
+        name = 'data.json.bak-' + time.strftime('%Y%m%d-%H%M%S')
+        path = os.path.join(DATA_ROOT, name)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(state, f, ensure_ascii=False)
+        baks = sorted(f for f in os.listdir(DATA_ROOT) if f.startswith('data.json.bak-'))
+        for old in baks[:-SNAPSHOT_KEEP]:
+            try:
+                os.remove(os.path.join(DATA_ROOT, old))
+            except OSError:
+                pass
+        return name
+    except OSError:
+        return None
+
+
 def fetch_remote_sections(url, expect_app):
     with urllib.request.urlopen(url, timeout=5) as r:
         st = json.loads(r.read().decode('utf-8'))
@@ -579,6 +603,7 @@ class Handler(SimpleHTTPRequestHandler):
         now = int(time.time() * 1000)
         with LOCK:
             state = load_state()
+            bak = snapshot_before_import(state)  # 覆盖前自动留底
             seqs = {}
             for name, s in clean.items():
                 prev = state['sections'].get(name, {})
@@ -591,7 +616,7 @@ class Handler(SimpleHTTPRequestHandler):
                 }
                 seqs[name] = seq
             save_state(state)
-        return self.send_json(200, {'ok': True, 'seqs': seqs})
+        return self.send_json(200, {'ok': True, 'seqs': seqs, 'bak': bak})
 
 
 if __name__ == '__main__':

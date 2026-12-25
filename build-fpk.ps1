@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path      # mini-family/
 $FpkDir = Join-Path $Root 'fpk'
-$Dist = Join-Path $Root 'dist'
+$Dist = Join-Path (Split-Path -Parent $Root) '.dist\app'   # 工作区 .dist/app（2026-12-25 产物规范）
 $WsRoot = Split-Path -Parent $Root                            # workspace root
 $Fnpack = Join-Path $WsRoot '.tools\fnpack.exe'
 
