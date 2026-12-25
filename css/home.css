@@ -12,6 +12,16 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+/* ===== 滚动条：原生条全部隐藏（零占位，不挤压任何布局）；
+ * 滚动指示用自绘 overlay 细条 .xj-sbar（微信风格：4px 圆角细条悬浮，滚动显示、停 0.8s 淡出） ===== */
+::-webkit-scrollbar { width: 0; height: 0; }
+.xj-sbar {
+  position: absolute; right: 2px; top: 0; width: 4px; min-height: 28px;
+  border-radius: 999px; background: rgba(128, 128, 128, 0.45);
+  opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 6;
+}
+.xj-sbar.show { opacity: 1; }
 html, body { height: 100%; }
 body {
   font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -154,9 +164,8 @@ html[data-theme="dark"] #alm-mask { background: rgba(0, 0, 0, 0.55); }
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
+  position: relative; /* 自绘 overlay 滚动条定位基准 */
 }
-#dock::-webkit-scrollbar { display: none; }
 .dock-item {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 8px 4px; min-height: 84px; border: none; background: transparent;
