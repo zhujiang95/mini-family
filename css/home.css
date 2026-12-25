@@ -144,25 +144,18 @@ html[data-theme="dark"] #alm-mask { background: rgba(0, 0, 0, 0.55); }
 /* ===== 底部模块宫格 ===== */
 #dock-wrap { padding: 0 12px calc(10px + env(safe-area-inset-bottom)); }
 #dock {
-  background: var(--card); border-radius: 20px; padding: 14px 10px;
+  background: var(--card); border-radius: 20px; padding: 12px 10px;
   box-shadow: 0 -1px 6px rgba(51, 48, 43, 0.05);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); /* 每行个数随屏宽自适应、自动换行 */
-  gap: 8px;
-  /* 收起态：固定高度裁切成两行；展开态放开，过渡平滑 */
-  max-height: 204px; /* 上下 padding 14×2 + 两行图标 84×2 + 行距 8 */
-  overflow: hidden;
-  transition: max-height 0.35s ease;
+  grid-auto-flow: column;          /* 不折叠：两行平铺全部模块，横向滑动查看 */
+  grid-template-rows: repeat(2, auto);
+  grid-auto-columns: 76px;
+  gap: 6px 2px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
 }
-#dock.expanded { max-height: 480px; }
-
-/* 展开/收起指示按钮（#dock 下方一行） */
-#dock-more {
-  display: block; margin: 8px auto 0; height: 30px; padding: 0 14px;
-  border: none; background: transparent; border-radius: 999px;
-  color: var(--text-muted); font-size: 12px; font-family: inherit; cursor: pointer;
-}
-#dock-more:active { background: rgba(196, 85, 47, 0.08); }
+#dock::-webkit-scrollbar { display: none; }
 .dock-item {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 8px 4px; min-height: 84px; border: none; background: transparent;
