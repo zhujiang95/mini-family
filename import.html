@@ -84,6 +84,7 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var payload = null; // { sections: {name:{ver,data}} }
+  var srvCounts = {}; // 服务器各分区现有条数（勾选覆盖警告用）
 
   // 同源（服务托管页面）自动填 origin；本地 file:// 打开时回落默认 NAS 地址
   $('url').value = (location.protocol === 'http:' || location.protocol === 'https:')
@@ -134,12 +135,39 @@
 
   function countOf(data) {
     if (data && typeof data === 'object') {
+      var keys = ['items', 'list', 'service', 'fuel', 'vehicles', 'records', 'notes'];
+      for (var i = 0; i < keys.length; i++) {
+        if (Array.isArray(data[keys[i]])) return data[keys[i]].length;
+      }
       if (Array.isArray(data)) return data.length;
       if (Array.isArray(data.persons)) return data.persons.length;
       if (data.persons && typeof data.persons === 'object') return Object.keys(data.persons).length;
       return Object.keys(data).length;
     }
     return '-';
+  }
+
+  function renderSecs(f, parsed) {
+    var names = Object.keys(parsed.sections);
+    var html = '文件：<b>' + f.name + '</b>（' + f.size + ' 字节）<br>';
+    names.forEach(function (n) {
+      var count = countOf(parsed.sections[n].data);
+      var srv = srvCounts[n];
+      var st;
+      if (srv === undefined) st = '<span class="meta">服务器现状未知</span>';
+      else if (srv === 0) st = '<span class="meta">服务器暂无此分区</span>';
+      else st = '<span class="meta" style="color:#c0392b;font-weight:700">服务器已有 ' + srv +
+        ' 条 · 导入将整分区覆盖！</span>';
+      html += '<div class="sec"><input type="checkbox" checked id="ck-' + n + '">' +
+        '<span class="nm"><label for="ck-' + n + '">' + n + '</label></span>' +
+        '<span class="meta">' + count + ' 条</span>' + st + '</div>';
+    });
+    if (parsed.notes.length) html += '<div class="note">' + parsed.notes.join('<br>') + '</div>';
+    var fi = $('fileInfo');
+    fi.style.display = 'block';
+    fi.innerHTML = html;
+    $('btnGo').disabled = false;
+    msg('文件解析成功。红字分区为覆盖导入，建议先点「⬇ 备份 NAS 当前数据」留底。', true);
   }
 
   $('btnCheck').onclick = function () {
@@ -167,21 +195,14 @@
         var parsed = parseSections(obj);
         if (!parsed) throw new Error('结构不符（未找到 sections 或 persons）');
         payload = parsed;
-        var names = Object.keys(parsed.sections);
-        var html = '文件：<b>' + f.name + '</b>（' + f.size + ' 字节）<br>';
-        names.forEach(function (n) {
-          var s = parsed.sections[n];
-          var count = countOf(s.data);
-          html += '<div class="sec"><input type="checkbox" checked id="ck-' + n + '">' +
-            '<span class="nm"><label for="ck-' + n + '">' + n + '</label></span>' +
-            '<span class="meta">' + count + ' 条</span></div>';
-        });
-        if (parsed.notes.length) html += '<div class="note">' + parsed.notes.join('<br>') + '</div>';
-        var fi = $('fileInfo');
-        fi.style.display = 'block';
-        fi.innerHTML = html;
-        $('btnGo').disabled = false;
-        msg('文件解析成功。勾选要导入的分区（不勾的不会写入服务器）。', true);
+        srvCounts = {};
+        renderSecs(f, parsed);
+        // 拉取服务器各分区现状，回填覆盖警告
+        fetch(baseUrl() + '/api/data', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+          var secs = (d && d.sections) || {};
+          Object.keys(secs).forEach(function (n) { srvCounts[n] = countOf(secs[n] && secs[n].data); });
+          if (payload === parsed) renderSecs(f, parsed);
+        }).catch(function () { /* 连不上服务器：保留「现状未知」提示 */ });
       } catch (e) {
         payload = null;
         $('btnGo').disabled = true;
@@ -200,6 +221,12 @@
       if (!ck || ck.checked) picked[n] = payload.sections[n];
     });
     if (!Object.keys(picked).length) { msg('请至少勾选一个分区。', false); return; }
+    var ov = Object.keys(picked).filter(function (n) { return srvCounts[n] > 0; });
+    if (ov.length && !confirm('警告：以下分区服务器已有数据，导入将整分区覆盖！\n\n' +
+        ov.map(function (n) {
+          return n + '：服务器 ' + srvCounts[n] + ' 条 → 将被覆盖为 ' + countOf(picked[n].data) + ' 条';
+        }).join('\n') +
+        '\n\n建议先取消，点「⬇ 备份 NAS 当前数据」留底再导入。\n确定继续覆盖？')) return;
     var btn = this;
     btn.disabled = true;
     btn.textContent = '推送中…';

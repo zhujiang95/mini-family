@@ -9,7 +9,7 @@ $JavaHome = 'C:\Users\Administrator\AppData\Roaming\Trae CN\User\globalStorage\p
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path   # android dir
 $Proj = Split-Path -Parent $Root                          # mini-family project root
 $Out = Join-Path $Root 'build'
-$Dist = Join-Path $Proj 'dist'
+$Dist = Join-Path (Split-Path -Parent $Proj) '.dist\app'   # 工作区 .dist/app（2026-12-25 产物规范）
 $BT = Join-Path $SdkRoot 'build-tools\34.0.0'
 $AndroidJar = Join-Path $SdkRoot 'platforms\android-34\android.jar'
 

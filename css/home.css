@@ -147,7 +147,7 @@ html[data-theme="dark"] #alm-mask { background: rgba(0, 0, 0, 0.55); }
   background: var(--card); border-radius: 20px; padding: 12px 10px;
   box-shadow: 0 -1px 6px rgba(51, 48, 43, 0.05);
   display: grid;
-  grid-auto-flow: column;          /* 不折叠：两行平铺全部模块，横向滑动查看 */
+  grid-auto-flow: column;          /* 窄屏不折叠：两行平铺全部模块，横向滑动查看 */
   grid-template-rows: repeat(2, auto);
   grid-auto-columns: 76px;
   gap: 6px 2px;
@@ -156,6 +156,17 @@ html[data-theme="dark"] #alm-mask { background: rgba(0, 0, 0, 0.55); }
   scrollbar-width: none;
 }
 #dock::-webkit-scrollbar { display: none; }
+/* 宽屏（NAS Web 端/平板横屏）：常规自动换行网格铺满整行，不横滑 */
+@media (min-width: 640px) {
+  #dock {
+    grid-auto-flow: row;
+    grid-template-rows: none;
+    grid-auto-columns: unset;
+    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); /* 宽屏铺满整行（72px 保证 1024 视口一行放下 12 个） */
+    gap: 8px;
+    overflow-x: visible;
+  }
+}
 .dock-item {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 8px 4px; min-height: 84px; border: none; background: transparent;
