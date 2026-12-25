@@ -125,8 +125,6 @@
 
   // ---------- 底部模块宫格（长按图标进入编辑态，拖动换位；顺序存本地） ----------
   const DOCK_ORDER_KEY = 'xj_dock_order';
-  const DOCK_EXPAND_KEY = 'xj_dock_expanded'; // '1' 展开 / '0' 或缺省 = 收起（只显示前两行）
-  let dockEditSavedExpand = null; // 长按编辑态进入前的展开态（false=原为收起），退出时恢复
 
   function loadDockOrder() {
     try {
@@ -151,30 +149,12 @@
     try { localStorage.setItem(DOCK_ORDER_KEY, JSON.stringify(ids)); } catch (e) { /* 忽略 */ }
   }
 
-  function dockExpanded() {
-    try { return localStorage.getItem(DOCK_EXPAND_KEY) === '1'; } catch (e) { return false; }
-  }
-
-  // 切换展开态并重渲染宫格；persist=false 用于编辑态临时展开/恢复，不写盘
-  function setDockExpanded(v, persist) {
-    if (persist) {
-      try { localStorage.setItem(DOCK_EXPAND_KEY, v ? '1' : '0'); } catch (e) { /* 忽略 */ }
-    }
-    renderDock();
-  }
-
+  // 应用坞不折叠：两行平铺全部模块、横向滑动查看（无需展开/收起）
   function renderDock() {
     const dock = $('dock');
-    const expanded = dockExpanded();
     const list = orderedModules();
     dock.innerHTML = '';
-    const total = list.length;
-    // 折叠是为窄屏省高度设计的：两行以内放得下全部模块时始终全展示、不显示展开按钮
-    const cols = dockCols();
-    const fits = cols * 2 >= total;
-    const showAll = fits || expanded;
-    dock.classList.toggle('expanded', showAll);
-    (showAll ? list : list.slice(0, cols * 2)).forEach(mod => {
+    list.forEach(mod => {
       const btn = document.createElement('button');
       btn.className = 'dock-item';
       btn.dataset.id = mod.id;
@@ -187,32 +167,7 @@
       dock.appendChild(btn);
     });
     refreshBadges();
-    updateDockMore(total, expanded, fits);
     bindDockEdit(dock);
-  }
-
-  // 当前列数：grid auto-fill 随容器宽度自适应，computed style 可直接读出实际轨道数
-  function dockCols() {
-    try {
-      const cols = getComputedStyle($('dock')).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
-      if (cols > 0) return cols;
-    } catch (e) { /* 忽略 */ }
-    return 4; // 读不到按手机 4 列兜底
-  }
-
-  // #dock 下方一行展开/收起指示按钮：点它切换，宫格上下滑手势也能切换
-  function updateDockMore(total, expanded, fits) {
-    let btn = $('dock-more');
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.id = 'dock-more';
-      btn.type = 'button';
-      btn.addEventListener('click', () => setDockExpanded(!dockExpanded(), true));
-      $('dock').after(btn); // 插在 #dock 之后、#version 之前
-    }
-    if (fits) { btn.style.display = 'none'; return; } // 两行内放得下：不显示展开/收起
-    btn.style.display = '';
-    btn.textContent = expanded ? '∧ 收起' : '∨ 展开全部 (' + total + ')';
   }
 
   // 长按 450ms 抖动进入编辑态；编辑态内按住拖动换位，「完成」保存退出
@@ -224,12 +179,6 @@
     const inEdit = () => dock.classList.contains('editing');
 
     function enterEdit() {
-      // 收起态进入编辑：临时展开显示全部图标（便于拖动），退出时恢复原状态
-      if (!dockExpanded()) {
-        dockEditSavedExpand = false;
-        try { localStorage.setItem(DOCK_EXPAND_KEY, '1'); } catch (e) { /* 忽略 */ }
-        renderDock();
-      }
       dock.classList.add('editing');
       bar.classList.remove('hidden');
       if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* 忽略 */ } }
@@ -239,12 +188,6 @@
       dock.classList.remove('editing');
       bar.classList.add('hidden');
       saveDockOrder();
-      // 退出编辑：恢复进入前的展开/收起状态
-      if (dockEditSavedExpand === false) {
-        dockEditSavedExpand = null;
-        try { localStorage.setItem(DOCK_EXPAND_KEY, '0'); } catch (e) { /* 忽略 */ }
-        renderDock();
-      }
     }
     $('btn-dock-done').addEventListener('click', exitEdit);
     dock.addEventListener('contextmenu', e => e.preventDefault()); // 长按别弹系统菜单
@@ -293,21 +236,6 @@
     }
     dock.addEventListener('pointerup', endPointer);
     dock.addEventListener('pointercancel', endPointer);
-
-    // 竖向手势：宫格上下滑切换展开/收起（编辑态忽略，避免与拖拽冲突）
-    let swipe = null;
-    dock.addEventListener('pointerdown', e => {
-      if (!inEdit() && !swipe) swipe = { x: e.clientX, y: e.clientY, id: e.pointerId };
-    });
-    dock.addEventListener('pointerup', e => {
-      if (!swipe || e.pointerId !== swipe.id) return;
-      const dy = e.clientY - swipe.y, dx = e.clientX - swipe.x;
-      swipe = null;
-      if (inEdit()) return; // 长按进入编辑后的松手不算手势
-      // 下滑展开、上滑收起：纵向位移超 40px 且明显大于横向
-      if (Math.abs(dy) > 40 && Math.abs(dx) < Math.abs(dy) / 2) setDockExpanded(dy > 0, true);
-    });
-    dock.addEventListener('pointercancel', () => { swipe = null; });
 
     dock.addEventListener('click', e => {
       const item = e.target.closest('.dock-item');
@@ -553,7 +481,7 @@
   }
 
   // ---------- 倒计时显示范围（卡片右上角下拉，与设置弹层共用 xj_cd_window） ----------
-  // 取值与设置弹层 sel-cdwindow 完全一致：30/90/180/365/0（0=全部）。
+  // 取值与设置弹层 sel-cdwindow 完全一致：30/60/90/180/365/0（0=全部）。
   function initCdRange() {
     const sel = $('cd-range');
     if (!sel) return;
@@ -841,12 +769,6 @@
     bindCardFold();   // 点击标题/箭头切换折叠
     bindAlmanacTerms(); // 黄历词条点击弹解释
     initCdRange();      // 倒计时卡片范围下拉（与设置弹层同键同步）
-    // 窗口宽度变化时按新列数重排宫格（宽屏放得下就全展示、窄屏恢复折叠）
-    if (!window._dockResizeBound) {
-      window._dockResizeBound = true;
-      let rt = null;
-      window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderDock, 120); });
-    }
     $('alm-mask').addEventListener('click', closeAlmSheet);
     $('alm-close').addEventListener('click', closeAlmSheet);
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时

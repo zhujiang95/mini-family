@@ -3,10 +3,10 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.7.1',
+  VERSION: '1.7.7',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
-  CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/90/180/365，0 = 全部
+  CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/60/90/180/365，0 = 全部
   THEME_KEY: 'xj_theme',   // 外观主题（auto/light/dark），js/theme.js 消费
 
   // 出厂默认数据中心地址（用户家里的飞牛 NAS）；用户在设置里改过/清空后以用户为准
