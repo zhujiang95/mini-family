@@ -20,6 +20,12 @@
 #   GET /api/photo?src=<相对路径>&th=<最长边> → 原图/缩略图字节流；th 1..2000 时
 #   尝试 PIL 缩略（JPEG q=80），无 PIL 或失败回退原图。仅 GET，其余方法 405。
 #
+# 统一文件服务（2026-12-27，家当/日历/族谱/健康等模块图片附件）：
+#   POST /api/file?path=<pic/开头相对路径> → body 原始文件字节，落盘 <DATA_ROOT>/pic/<path>
+#   （tmp+os.replace 原子写，扩展名白名单防脚本落盘）；GET /pic/<path> 回文件字节（长缓存）。
+#   JSON 只存元数据（图片 ID/相对路径/原始文件名/大小），不存 Base64；客户端统一经
+#   js/fileservice.js 读写，禁止各业务模块自行拼路径。
+#
 # 安装包归档（只保留最新，便于整目录备份）：
 #   启动时 + 每次 GET /version.json（手机热更新检查）时，把 www/apk 下的 *.apk/*.fpk
 #   同步复制到 <数据目录>/installers/（同名同字节数则跳过），并删除归档目录里
@@ -28,11 +34,14 @@ import io
 import json
 import mimetypes
 import os
+import re
 import shutil
 import sys
 import threading
 import time
 import urllib.request
+import hashlib
+import zipfile
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 APPDEST = os.environ.get('TRIM_APPDEST', '/var/apps/mini-family')
@@ -42,6 +51,195 @@ WWWDIR = os.environ.get('TRIM_WWW') or os.path.join(APPDEST, 'www')
 PORT = int(os.environ.get('TRIM_SERVICE_PORT') or (sys.argv[1] if len(sys.argv) > 1 else 8090))
 MAX_BODY = 64 * 1024 * 1024  # 请求体上限 64MB（小家族含照片 dataURL，整包同步体积较大）
 APP = 'mini-family'
+
+# ===== NAS 端 Web 热更新（req4：GitHub Release 拉整包 → 校验 → 原子换 www）=====
+# 配置 <DATA_ROOT>/ota_cfg.json：{"repo":"owner/repo","proxy":"https://ghfast.top/","channel":"stable"}
+# 进度 <DATA_ROOT>/ota_state.json；缓存 <DATA_ROOT>/ota_cache.json；
+# 下载 <DATA_ROOT>/ota_download.zip；暂存 <DATA_ROOT>/ota_stage/www；旧版备份 <DATA_ROOT>/www_bak
+# 发布资产约定：web-dist.zip（内含 www/ 前缀整包）+ version.json（{"version","minVer","channel","notes"}）
+UA_OTA = {'User-Agent': 'mini-family-ota', 'Accept': 'application/vnd.github+json'}
+
+
+def ota_cfg():
+    cfg = {'repo': os.environ.get('XJ_OTA_REPO', 'zhujiang-code/mini-family'),
+           'proxy': os.environ.get('XJ_OTA_PROXY', ''),
+           'channel': 'stable'}
+    try:
+        with open(os.path.join(DATA_ROOT, 'ota_cfg.json'), encoding='utf-8') as f:
+            c = json.load(f)
+        for k in ('repo', 'proxy', 'channel'):
+            if isinstance(c.get(k), str) and c[k]:
+                cfg[k] = c[k]
+    except Exception:
+        pass
+    return cfg
+
+
+def ota_state_file():
+    return os.path.join(DATA_ROOT, 'ota_state.json')
+
+
+def ota_state(upd=None):
+    st = {}
+    try:
+        with open(ota_state_file(), encoding='utf-8') as f:
+            st = json.load(f)
+    except Exception:
+        st = {}
+    if upd:
+        st.update(upd)
+        st['ts'] = int(time.time() * 1000)
+        tmp = ota_state_file() + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.replace(tmp, ota_state_file())
+    return st
+
+
+def local_web_version():
+    try:
+        with open(os.path.join(WWWDIR, 'version.txt'), encoding='utf-8') as f:
+            return f.read().strip() or 'unknown'
+    except OSError:
+        return 'unknown'
+
+
+def ver_tuple(v):
+    # 'v1.9.2'/'1.9.2' → (1,9,2)；解析失败 → (0,)
+    nums = []
+    for part in str(v).strip().lstrip('vV').split('.'):
+        m = re.match(r'\d+', part)
+        if not m:
+            break
+        nums.append(int(m.group()))
+    return tuple(nums) if nums else (0,)
+
+
+def gh_url(cfg, url):
+    # 国内网络加速：可配 ghfast/ghproxy 类前缀，仅拼接 https 链接
+    p = cfg.get('proxy') or ''
+    if p and url.startswith('https://') and not url.startswith(p):
+        return p + url
+    return url
+
+
+def ota_check():
+    cfg = ota_cfg()
+    local = local_web_version()
+    api = 'https://api.github.com/repos/%s/releases/latest' % cfg['repo']
+    req = urllib.request.Request(api, headers=UA_OTA)
+    with urllib.request.urlopen(req, timeout=15) as r:
+        rel = json.loads(r.read().decode('utf-8'))
+    remote = str(rel.get('tag_name') or '').lstrip('vV') or 'unknown'
+    notes = str(rel.get('body') or '')
+    min_ver = ''
+    manifest = None
+    asset = None
+    for a in rel.get('assets') or []:
+        name = a.get('name') or ''
+        if name == 'version.json' and manifest is None:
+            with urllib.request.urlopen(urllib.request.Request(gh_url(cfg, a['browser_download_url']), headers=UA_OTA), timeout=15) as r:
+                manifest = json.loads(r.read().decode('utf-8'))
+        if name == 'web-dist.zip' and asset is None:
+            asset = {'name': name, 'size': a.get('size') or 0,
+                     'url': a['browser_download_url'],
+                     'sha256': str(a.get('digest') or '')}
+    if isinstance(manifest, dict):
+        if manifest.get('version'):
+            remote = str(manifest['version'])
+        notes = str(manifest.get('notes') or notes)
+        min_ver = str(manifest.get('minVer') or '')
+    upd = bool(asset) and ver_tuple(remote) > ver_tuple(local)
+    force = bool(min_ver) and ver_tuple(min_ver) > ver_tuple(local)
+    info = {'ok': True, 'local': local, 'remote': remote, 'tag': rel.get('tag_name'),
+            'notes': notes, 'update': upd, 'force': force, 'asset': asset,
+            'publishedAt': rel.get('published_at'),
+            'cfg': {'repo': cfg['repo'], 'channel': cfg['channel'], 'proxy': bool(cfg['proxy'])}}
+    try:
+        with open(os.path.join(DATA_ROOT, 'ota_cache.json'), 'w', encoding='utf-8') as f:
+            json.dump(info, f, ensure_ascii=False)
+    except OSError:
+        pass
+    return info
+
+
+def ota_apply_async():
+    def work():
+        try:
+            cfg = ota_cfg()
+            with open(os.path.join(DATA_ROOT, 'ota_cache.json'), encoding='utf-8') as f:
+                info = json.load(f)
+            asset = info.get('asset') or {}
+            url = asset.get('url')
+            if not url:
+                raise RuntimeError('请先「检查更新」获取下载地址')
+            total = int(asset.get('size') or 0)
+            dst = os.path.join(DATA_ROOT, 'ota_download.zip')
+            ota_state({'stage': 'download', 'pct': 0, 'msg': '下载更新包'})
+            done = 0
+            req = urllib.request.Request(gh_url(cfg, url), headers=UA_OTA)
+            with urllib.request.urlopen(req, timeout=60) as r, open(dst, 'wb') as f:
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done += len(chunk)
+                    if total:
+                        ota_state({'pct': min(99, done * 100 // total)})
+            ota_state({'stage': 'verify', 'pct': 0, 'msg': '校验包完整性'})
+            sha = (asset.get('sha256') or '').split(':')[-1]
+            if sha:
+                h = hashlib.sha256()
+                with open(dst, 'rb') as f:
+                    for blk in iter(lambda: f.read(1 << 20), b''):
+                        h.update(blk)
+                if h.hexdigest() != sha:
+                    raise RuntimeError('SHA256 校验失败，包不完整')
+            with zipfile.ZipFile(dst) as z:
+                if z.testzip() is not None:
+                    raise RuntimeError('zip 内部校验失败')
+                names = z.namelist()
+                if not any(n == 'www/' or n.startswith('www/') for n in names):
+                    raise RuntimeError('包内缺少 www/ 目录，格式不符')
+                stage = os.path.join(DATA_ROOT, 'ota_stage')
+                shutil.rmtree(stage, ignore_errors=True)
+                os.makedirs(stage, exist_ok=True)
+                z.extractall(stage)
+            src = os.path.join(stage, 'www')
+            bak = os.path.join(DATA_ROOT, 'www_bak')
+            ota_state({'stage': 'swap', 'pct': 0, 'msg': '替换 www'})
+            if os.path.exists(bak):
+                shutil.rmtree(bak)
+            os.rename(WWWDIR, bak)  # 旧版整体挪走，秒级切换（静态文件逐请求读取，无需重启）
+            try:
+                os.rename(src, WWWDIR)
+            except Exception:
+                os.rename(bak, WWWDIR)  # 换入失败立即回滚
+                raise
+            shutil.rmtree(stage, ignore_errors=True)
+            try:
+                os.remove(dst)
+            except OSError:
+                pass
+            ota_state({'stage': 'done', 'pct': 100, 'msg': '更新完成，刷新页面生效',
+                       'version': local_web_version()})
+        except Exception as e:
+            ota_state({'stage': 'fail', 'pct': 0, 'msg': str(e)})
+    threading.Thread(target=work, daemon=True).start()
+    return ota_state({'stage': 'starting', 'pct': 0, 'msg': '开始更新'})
+
+
+def ota_save_cfg(payload):
+    cfg = ota_cfg()
+    for k in ('repo', 'proxy', 'channel'):
+        if isinstance(payload.get(k), str):
+            cfg[k] = payload[k].strip()
+    tmp = os.path.join(DATA_ROOT, 'ota_cfg.json.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(DATA_ROOT, 'ota_cfg.json'))
+    return {'ok': True, 'cfg': cfg}
 
 
 def _ensure_dir(path):
@@ -408,6 +606,52 @@ def list_photos(root, rel, limit):
     return dirs, photos[:limit]
 
 
+# ---------- 统一文件服务 ----------
+FILE_EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.heic', '.heif',
+             '.pdf', '.txt', '.csv'}
+
+
+def file_root():
+    root = os.path.join(DATA_ROOT, 'pic')
+    _ensure_dir(root)
+    return root
+
+
+def save_file(rel, data):
+    # rel 必须以 pic/ 开头且扩展名在白名单；落盘时剥掉 pic/ 前缀拼到 DATA_ROOT/pic 下
+    # （与 GET /pic/<path> 的读取路径一致：读侧也是剥前缀 + file_root()），原子写返回绝对路径
+    rel = norm_photo_rel(rel)
+    if not rel or not rel.startswith('pic/'):
+        return None
+    if os.path.splitext(rel)[1].lower() not in FILE_EXTS:
+        return None
+    sub = rel[len('pic/'):]
+    full = resolve_photo_path(file_root(), sub)
+    if not full:
+        return None
+    _ensure_dir(os.path.dirname(full))
+    tmp = full + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    os.replace(tmp, full)
+    return full
+
+
+def pic_stats():
+    root = file_root()
+    total, size = 0, 0
+    for dp, _dn, fn in os.walk(root):
+        for f in fn:
+            if f.endswith('.tmp'):
+                continue
+            total += 1
+            try:
+                size += os.path.getsize(os.path.join(dp, f))
+            except OSError:
+                pass
+    return {'dir': root, 'files': total, 'bytes': size}
+
+
 def make_photo_thumb(data, th):
     # PIL 缩略图：EXIF 方向摆正 + RGB + 最长边缩到 th，输出 JPEG q=80。
     # NAS 环境可能无 PIL：函数内导入，任何异常返回 None（调用方回退原图字节）。
@@ -430,9 +674,10 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=WWWDIR, **kwargs)
 
     def end_headers(self):
-        # /api/photo 字节流走浏览器长缓存（在 do_GET 里单独发 public, max-age=86400），
+        # /api/photo 与 /pic 字节流走浏览器长缓存（在 do_GET 里单独发 public, max-age=86400），
         # 其余响应仍 no-cache，保证设置与数据接口即时生效
-        if getattr(self, 'path', '').split('?')[0] != '/api/photo':
+        if getattr(self, 'path', '').split('?')[0] not in ('/api/photo',) \
+                and not getattr(self, 'path', '').startswith('/pic/'):
             self.send_header('Cache-Control', 'no-cache')
         # CORS：允许 APK（file:// 来源 origin=null）与局域网内跨源页面访问
         self.send_header('Access-Control-Allow-Origin', '*')
@@ -472,6 +717,29 @@ class Handler(SimpleHTTPRequestHandler):
             with LOCK:
                 state = load_state()
             return self.send_json(200, state)
+        if path == '/api/file':
+            return self.send_error(405)  # 文件上传仅 POST
+        if path.startswith('/pic/'):
+            # 统一文件服务：按相对路径回文件字节（客户端从 JSON 元数据取 relPath）
+            rel = norm_photo_rel(path[len('/pic/'):])
+            if not rel:
+                return self.send_json(400, {'ok': False, 'err': "路径段不可含 '..'"})
+            found = resolve_photo_path(file_root(), rel)
+            if not found or not os.path.isfile(found):
+                return self.send_json(404, {'ok': False, 'err': '文件不存在'})
+            try:
+                with open(found, 'rb') as f:
+                    data = f.read()
+            except OSError as e:
+                return self.send_json(404, {'ok': False, 'err': str(e)})
+            ctype = mimetypes.guess_type(found)[0] or 'application/octet-stream'
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.end_headers()
+            self.wfile.write(data)
+            return None
         if path == '/api/debug':
             # 诊断数据落盘位置（应用文件区找不到 mini-family 目录时核对用）
             with LOCK:
@@ -500,8 +768,27 @@ class Handler(SimpleHTTPRequestHandler):
                 'installers': _installers,
                 'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s) and os.path.abspath(s) != os.path.abspath(DATA_FILE)],
                 'sections': len(secs),
+                'pic': pic_stats(),
                 'scan': scan,
             })
+        if path == '/api/ota/check':
+            # 检查 GitHub Release 新版本；断网时回退最近一次缓存结果
+            try:
+                return self.send_json(200, ota_check())
+            except Exception as e:
+                try:
+                    with open(os.path.join(DATA_ROOT, 'ota_cache.json'), encoding='utf-8') as f:
+                        cache = json.load(f)
+                    cache['ok'] = False
+                    cache['err'] = str(e)
+                    cache['stale'] = True
+                    return self.send_json(200, cache)
+                except Exception:
+                    return self.send_json(502, {'ok': False, 'err': str(e)})
+        if path == '/api/ota/state':
+            st = ota_state()
+            st.setdefault('local', local_web_version())
+            return self.send_json(200, st)
         if path == '/api/weather':
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
@@ -570,8 +857,9 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_HEAD(self):
-        # 照片接口只读：非 GET（含 HEAD）一律 405；静态文件仍走基类
-        if self.path.split('?')[0] in ('/api/photos', '/api/photo'):
+        # 照片/文件接口只读：非 GET（含 HEAD）一律 405；静态文件仍走基类
+        p = self.path.split('?')[0]
+        if p in ('/api/photos', '/api/photo', '/api/file') or p.startswith('/pic/'):
             return self.send_error(405)
         return super().do_HEAD()
 
@@ -579,6 +867,34 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path in ('/api/photos', '/api/photo'):
             return self.send_error(405)  # 照片接口只读：仅 GET，其余方法 405
+        if path == '/api/file':
+            # 统一文件服务上传：?path=pic/<相对路径>，body=原始文件字节（不压缩不转码）
+            from urllib.parse import urlparse, parse_qs
+            qs = parse_qs(urlparse(self.path).query)
+            rel = norm_photo_rel(qs.get('path', [''])[0])
+            if not rel or not rel.startswith('pic/'):
+                return self.send_json(400, {'ok': False, 'err': 'path 必须以 pic/ 开头'})
+            data = self.read_body()
+            if not data:
+                return self.send_json(400, {'ok': False, 'err': 'bad body size'})
+            try:
+                full = save_file(rel, data)
+            except Exception as e:
+                return self.send_json(500, {'ok': False, 'err': str(e)})
+            if not full:
+                return self.send_json(400, {'ok': False, 'err': '扩展名不允许或路径非法'})
+            return self.send_json(200, {'ok': True, 'path': rel, 'size': len(data)})
+        if path == '/api/ota/apply':
+            return self.send_json(200, ota_apply_async())
+        if path == '/api/ota/config':
+            raw = self.read_body()
+            if raw is None:
+                return self.send_json(400, {'ok': False, 'err': 'bad body size'})
+            try:
+                payload = json.loads(raw.decode('utf-8'))
+            except Exception as e:
+                return self.send_json(400, {'ok': False, 'err': str(e)})
+            return self.send_json(200, ota_save_cfg(payload))
         if path == '/api/migrate':
             return self.send_json(200, do_migrate())
         if path != '/api/data':

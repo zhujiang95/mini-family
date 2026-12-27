@@ -317,12 +317,27 @@
     return n;
   }
 
-  // 备忘待办：全部清单中未完成条目数
-  function memoBadge() {
-    const lists = readJSON('mt_lists_v1', []);
-    if (!Array.isArray(lists)) return 0;
+  // 家当管理：未删除 且 未处理 且 已过期或 7 天内到期 → 计 1（本地 + 镜像合并，同 id 本地优先）
+  function belBadge() {
+    const items = mergeSource('bl_items_v1', MIRROR_KEYS['bel.items']);
+    if (!items.length) return 0;
+    const today = today0();
     let n = 0;
-    lists.forEach(l => {
+    items.forEach(it => {
+      if (!it || it.del || it.done || !it.end) return;
+      const left = Math.round((parseD(it.end) - today) / 864e5);
+      if (left <= 7) n++;
+    });
+    return n;
+  }
+
+  // 备忘待办：全部清单中未完成条目数（模块本地 + 服务器镜像，同 id 本地优先）
+  function memoLists() {
+    return mergeSource('mt_lists_v1', MIRROR_KEYS['todo.lists']);
+  }
+  function memoBadge() {
+    let n = 0;
+    memoLists().forEach(l => {
       if (!l || !Array.isArray(l.items)) return;
       l.items.forEach(it => { if (it && !it.done) n++; });
     });
@@ -330,7 +345,7 @@
   }
 
   function refreshBadges() {
-    const map = { 'car-care': carCareBadge(), 'expiry-mgr': expiryBadge(), 'memo-todo': memoBadge() };
+    const map = { 'car-care': carCareBadge(), 'expiry-mgr': expiryBadge(), 'memo-todo': memoBadge(), 'belonging-mgr': belBadge() };
     Object.keys(map).forEach(id => {
       const el = $('badge-' + id);
       if (!el) return;
@@ -345,10 +360,12 @@
   // 节日用 lunar.js（与时光日历同源）。只展示设置窗口内（默认近 3 个月，可在设置调整）。
   const MIRROR_KEYS = {
     'exp.items': 'xj_mirror_ex',
+    'bel.items': 'xj_mirror_bel',
     'cal.anniversary': 'xj_mirror_anniv',
     'cal.birthday': 'xj_mirror_bd',
     'recipe.recipes': 'xj_mirror_fr',
-    'recipe.week': 'xj_mirror_frw'
+    'recipe.week': 'xj_mirror_frw',
+    'todo.lists': 'xj_mirror_mt'
   };
 
   // 注册只读镜像分区：服务器数据落到主页键，供倒计时零依赖展示
@@ -399,6 +416,11 @@
     return null;
   }
 
+  // 家当管理分类 key → 倒计时副标题（与 belonging-mgr 系统内置分类一致）
+  const BEL_KEY_NAMES = { cert: '证件', contract: '合同', invoice: '发票', ticket: '票据',
+    policy: '保单', account: '账号密码', medicine: '药品', car: '车辆资料',
+    house: '房产资料', pay: '银行卡/支付', other: '家当' };
+
   function collectCountdown() {
     const today = today0();
     const win = XJ.getCdWindow() > 0 ? XJ.getCdWindow() : 9999; // 显示窗口（天），0 = 全部
@@ -408,9 +430,20 @@
       out.push({ days: days, icon: icon, label: label, sub: sub || '' });
     };
 
-    // 1) 到期提醒 ← 到期管家未处理条目（含已过期，标红）
+    // 1) 家当管理 ← 未删除未处理条目（同源：本地 + 镜像合并；已迁移的旧到期条目 id 相同，
+    //    先收集家当 id 集，下方到期管家段落同 id 跳过，防迁移后双份展示）
+    const belSeen = new Set();
+    mergeSource('bl_items_v1', MIRROR_KEYS['bel.items']).forEach(it => {
+      if (!it || it.del || it.done || !it.end) return;
+      belSeen.add(it.id);
+      const left = Math.round((parseD(it.end) - today) / 864e5);
+      if (left > win) return;
+      push(left, '🗄️', it.name, BEL_KEY_NAMES[it.key] || it.cat || '');
+    });
+
+    // 1.5) 到期提醒 ← 到期管家未处理条目（含已过期，标红）；已被家当管理迁移的同 id 不重复展示
     mergeSource('ex_items_v1', MIRROR_KEYS['ex.items']).forEach(it => {
-      if (!it || it.done || !it.end) return;
+      if (!it || it.done || !it.end || belSeen.has(it.id)) return;
       const left = Math.round((parseD(it.end) - today) / 864e5);
       if (left > win) return;
       push(left, '⏳', it.name, it.cat || '');
@@ -480,19 +513,50 @@
       '</div>').join('');
   }
 
-  // ---------- 倒计时显示范围（卡片右上角下拉，与设置弹层共用 xj_cd_window） ----------
-  // 取值与设置弹层 sel-cdwindow 完全一致：30/60/90/180/365/0（0=全部）。
+  // ---------- 倒计时显示范围（卡片右上角 chips，与设置弹层共用 xj_cd_window） ----------
+  // 取值与设置弹层 sel-cdwindow 完全一致：30/90/180/365/0（0=全部）+ 自定义天数。
   function initCdRange() {
-    const sel = $('cd-range');
-    if (!sel) return;
-    sel.value = String(XJ.getCdWindow()); // 初始化按存量值选中
-    $('sel-cdwindow').value = sel.value;
-    sel.addEventListener('change', () => {
-      XJ.setCdWindow(sel.value);           // 写同一存储键，立即生效
-      $('sel-cdwindow').value = sel.value; // 同步到设置弹层旧下拉
-      renderCountdown();                   // 触发现有重渲染
+    const box = $('cd-range');
+    if (!box) return;
+    const sync = () => {
+      const cur = String(XJ.getCdWindow());
+      box.querySelectorAll('button').forEach(b => {
+        b.classList.toggle('on', b.dataset.days === cur && b.dataset.days !== 'custom');
+      });
+    };
+    // 自定义天数：行内展开小输入框 + 确定，避免 WebView 不支持的 prompt()
+    function openCustom() {
+      if (box.querySelector('.cd-custom-row')) return;
+      const row = document.createElement('div');
+      row.className = 'cd-custom-row';
+      row.innerHTML = '<input id="cd-custom-days" type="number" min="1" max="3650" placeholder="天数">' +
+        '<button type="button" data-days="ok">确定</button>';
+      box.appendChild(row);
+      const inp = row.querySelector('input');
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') row.querySelector('[data-days="ok"]').click(); });
+      row.addEventListener('click', e => {
+        if (e.target.dataset.days !== 'ok') return;
+        const n = parseInt(inp.value, 10);
+        if (!n || n < 1 || n > 3650) { toast('请输入 1~3650 的天数'); return; }
+        apply(String(n));
+        row.remove();
+      });
+      inp.focus();
+    }
+    function apply(days) {
+      XJ.setCdWindow(days);              // 写同一存储键，立即生效
+      $('sel-cdwindow').value = days;    // 同步到设置弹层旧下拉
+      sync();
+      renderCountdown();                 // 触发现有重渲染
       XJWidget.push();
+    }
+    box.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b || b.dataset.days === 'ok') return;
+      if (b.dataset.days === 'custom') { openCustom(); return; }
+      apply(b.dataset.days);
     });
+    sync();
   }
 
   // ---------- 今日菜谱（读家庭菜谱模块本地数据 + 服务器镜像，只读展示；点击跳模块详情） ----------
@@ -589,18 +653,57 @@
   }
 
   // ---------- 桌面小组件桥（Android WebView 注入 AndroidBridge.saveWidgetData） ----------
-  // JSON 契约：{ dateBig, week, lunar, wx:{icon,text,temp,city}|null, cds:[{label,sub,days}], ver }
+  // JSON 契约：{ dateBig, week, lunar, wx:{icon,text,temp,city}|null, cds:[{label,sub,days}],
+  //   quad:[{name,n}x4], todos:[{text,q}]≤6, today:[{text}]≤4, ver }
+  // quad/todos 读备忘待办（象限概览与待办速览）；today 读时光日历今日未完成事项
+  // （含家当到期📌/食材临期🥬/复查🩺等桥接事项，天然与各模块数据同源）。
   let lastWx = null;       // 最近一次天气结果（null = 无数据）
   let widgetTimer = null;  // 防抖定时器
 
+  const QUAD_NAMES = ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要'];
+  function widgetMemoData() {
+    const quadCfg = readJSON('mt_quad_v1', {}) || {};
+    const quad = QUAD_NAMES.map((name, i) => {
+      const t = quadCfg['q' + i];
+      return { name: (t && t.name) || name, n: 0 };
+    });
+    const todos = [];
+    memoLists().forEach(l => {
+      if (!l || !Array.isArray(l.items)) return;
+      l.items.forEach(it => {
+        if (!it || it.done) return;
+        const q = Math.min(3, Math.max(0, parseInt(it.q, 10) || 0));
+        quad[q].n++;
+        if (todos.length < 6) todos.push({ text: it.text, q });
+      });
+    });
+    return { quad, todos };
+  }
+  function widgetTodayCal() {
+    const out = [];
+    const notes = readJSON('calendar-notes-v1', {}) || {};
+    const t = new Date();
+    const ds = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    const list = Array.isArray(notes[ds]) ? notes[ds] : [];
+    list.forEach(e => {
+      if (!e || e.done || !e.text) return;
+      if (out.length < 4) out.push({ text: e.text });
+    });
+    return out;
+  }
+
   function buildWidgetPayload() {
     const now = new Date();
+    const memo = widgetMemoData();
     return {
       dateBig: now.getMonth() + 1 + '月' + now.getDate() + '日', // 与 renderDate 同源
       week: WEEK[now.getDay()],
       lunar: lunarLine(now.getFullYear(), now.getMonth() + 1, now.getDate()), // 与 renderDate 同一 lunarLine 输出
       wx: lastWx ? { icon: lastWx.icon, text: lastWx.text, temp: lastWx.temp, city: lastWx.city } : null,
       cds: collectCountdown().slice(0, 5).map(it => ({ label: it.label, sub: it.sub, days: it.days })),
+      quad: memo.quad,
+      todos: memo.todos,
+      today: widgetTodayCal(),
       ver: XJ.VERSION
     };
   }
@@ -677,6 +780,73 @@
       $('test-result').textContent = r.ok ? '连接成功' : '失败：' + r.err;
       if (!r.ok) XJ.setServer(backup); // 测试失败还原旧值
     });
+  }
+
+  // ---------- 软件更新（NAS 端热更新，走 server.py /api/ota/*） ----------
+  // 流程：检查更新（对比本地 www/version.txt 与 GitHub Release）→ 更新（后台下载校验、原子换 www）→ 轮询进度 → 刷新页面
+  let otaInfo = null;
+  let otaTimer = null;
+
+  function otaStatus(msg) { $('ota-status').textContent = msg; }
+
+  function otaCheck() {
+    otaStatus('检查中…');
+    fetch(apiBase() + '/api/ota/check').then(r => r.json()).then(j => {
+      if (!j || !j.ok) {
+        otaInfo = null;
+        $('btn-ota-apply').disabled = true;
+        otaStatus('检查失败：' + ((j && (j.err || j.msg)) || '网络不通') + (j && j.stale ? '（已显示最近缓存）' : ''));
+        return;
+      }
+      otaInfo = j;
+      const cur = '当前 ' + j.local + '，最新 ' + j.remote;
+      if (j.update) {
+        $('btn-ota-apply').disabled = false;
+        otaStatus('有新版本！' + cur + (j.force ? '【低于最低要求，建议立即更新】' : '') + '\n' + (j.notes || '').slice(0, 200));
+      } else {
+        $('btn-ota-apply').disabled = true;
+        otaStatus('已是最新。' + cur);
+      }
+    }).catch(e => otaStatus('检查失败：' + e.message));
+  }
+
+  function otaApply() {
+    if (!otaInfo || !otaInfo.update) return;
+    $('btn-ota-apply').disabled = true;
+    otaStatus('开始更新…');
+    fetch(apiBase() + '/api/ota/apply', { method: 'POST' })
+      .then(r => r.json())
+      .then(() => {
+        clearInterval(otaTimer);
+        otaTimer = setInterval(otaPoll, 1200); // 轮询下载/校验/换目录进度
+      })
+      .catch(e => otaStatus('更新失败：' + e.message));
+  }
+
+  function otaPoll() {
+    fetch(apiBase() + '/api/ota/state').then(r => r.json()).then(j => {
+      const stage = j.stage || '';
+      const pct = j.pct || 0;
+      if (stage === 'done') {
+        clearInterval(otaTimer);
+        otaStatus('更新完成（' + (j.version || '') + '），正在刷新…');
+        setTimeout(() => location.reload(true), 1200); // 换包完成，整页强刷拿新资源
+      } else if (stage === 'fail') {
+        clearInterval(otaTimer);
+        otaStatus('更新失败：' + (j.msg || '未知错误'));
+        $('btn-ota-apply').disabled = false;
+      } else if (stage) {
+        otaStatus(({ download: '下载中', verify: '校验中', swap: '替换文件', starting: '准备中' }[stage] || stage) + (pct ? ' ' + pct + '%' : '') + '…');
+      }
+    }).catch(() => { /* 瞬时网络抖动忽略，下轮再查 */ });
+  }
+
+  function bindOta() {
+    const bc = $('btn-ota-check');
+    const ba = $('btn-ota-apply');
+    if (!bc || !ba) return;
+    bc.addEventListener('click', otaCheck);
+    ba.addEventListener('click', otaApply);
   }
 
   // ---------- 数据备份（设置弹层内，走 NAS 数据中心 API） ----------
@@ -807,6 +977,7 @@
     $('btn-export').addEventListener('click', exportBackup);
     $('btn-import').addEventListener('click', pickBackupFile);
     $('inp-backup').addEventListener('change', onBackupFile);
+    bindOta(); // NAS 端热更新按钮（检查/应用/进度轮询）
     $('mask').addEventListener('click', closeSettings);
     setInterval(renderDate, 60000); // 跨天时刷新日期/农历/黄历
     // 从模块页返回/切回前台时刷新角标与倒计时；其他标签页写入 localStorage 时也刷新

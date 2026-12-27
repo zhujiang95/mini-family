@@ -142,14 +142,31 @@ body {
 #alm-exp { font-size: 15px; line-height: 1.7; color: var(--text); text-align: center; }
 html[data-theme="dark"] #alm-mask { background: rgba(0, 0, 0, 0.55); }
 
-/* 倒计时卡片右上角显示范围下拉（小巧，嵌在标题行） */
-.cd-range {
-  margin-left: auto; height: 26px; padding: 0 4px; max-width: 92px;
-  font-size: 12px; font-family: inherit; color: var(--text-muted);
-  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-  appearance: none; -webkit-appearance: none; cursor: pointer;
+/* 倒计时卡片右上角显示范围 chips（替代旧下拉，横向紧凑，窄屏可横滑） */
+.cd-chips {
+  margin-left: auto;
+  display: flex; align-items: center; gap: 4px;
+  max-width: 62vw; overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
-.card-title .cd-range + .btn-fold { margin-left: 0; flex: none; }
+.cd-chips::-webkit-scrollbar { display: none; }
+.cd-chips button {
+  flex: none; padding: 3px 9px; font-size: 12px; font-family: inherit;
+  color: var(--text-muted); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+}
+.cd-chips button.on {
+  color: #fff; background: var(--yi);
+  border-color: var(--yi); font-weight: 600;
+}
+.cd-chips .cd-custom-row { display: flex; align-items: center; gap: 4px; flex: none; }
+.cd-chips .cd-custom-row input {
+  width: 52px; height: 24px; padding: 0 6px; font-size: 12px; font-family: inherit;
+  color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.card-title .cd-chips + .btn-fold { margin-left: 0; flex: none; }
+html[data-theme="dark"] .cd-chips button.on { background: #2f8f68; border-color: #2f8f68; }
 
 /* ===== 底部模块宫格 ===== */
 #dock-wrap { padding: 0 12px calc(10px + env(safe-area-inset-bottom)); }
