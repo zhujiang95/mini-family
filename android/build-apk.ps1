@@ -33,7 +33,8 @@ foreach ($d in @('assets', 'css', 'js')) {
 # keep this list identical to build-fpk.ps1
 foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
                  'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
-                 'growth-tracker', 'travel-plan', 'photo-book')) {
+                 'growth-tracker', 'travel-plan', 'photo-book', 'belonging-mgr',
+                 'health-center', 'contacts')) {
   $src = Join-Path (Split-Path -Parent $Proj) "$m"
   $dst = Join-Path $Assets "modules\$m"
   if (!(Test-Path $src)) { Write-Host "WARN: module source missing: $src"; continue }
@@ -51,7 +52,7 @@ foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo
 New-Item -ItemType Directory -Force -Path "$Out\gen" | Out-Null
 & "$BT\aapt.exe" package -f -m -J "$Out\gen" -M (Join-Path $Root 'AndroidManifest.xml') -S (Join-Path $Root 'res') -I $AndroidJar
 Write-Host "Compiling MainActivity..."
-javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -sourcepath "$Out\gen" -d "$Out\obj" (Join-Path $Root 'java\com\zhujiang\xiaojiating\MainActivity.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\UpdateFileProvider.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\XjtWidgetProvider.java')
+javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -sourcepath "$Out\gen" -d "$Out\obj" (Join-Path $Root 'java\com\zhujiang\xiaojiating\MainActivity.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\UpdateFileProvider.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\XjtWidgetProvider.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\XjtListWidgetProvider.java')
 & "$BT\d8.bat" --release --lib $AndroidJar --output "$Out\dex" (Get-ChildItem "$Out\obj" -Recurse -Filter *.class).FullName
 
 # 3. Package manifest + assets -> unsigned APK

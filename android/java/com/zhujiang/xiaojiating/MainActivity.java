@@ -2,11 +2,14 @@ package com.zhujiang.xiaojiating;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentProviderOperation;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -26,6 +29,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.HashSet;
 
 /**
  * WebView 壳：加载 assets/www 下的小家庭整合应用（主页 + 模块）。
@@ -280,7 +285,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面实例 */
+        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面实例（信息型 + 列表型） */
         @JavascriptInterface
         public String saveWidgetData(String json) {
             try {
@@ -288,9 +293,102 @@ public class MainActivity extends Activity {
                 fos.write(json.getBytes("UTF-8"));
                 fos.close();
                 XjtWidgetProvider.pushUpdate(MainActivity.this);
+                XjtListWidgetProvider.pushUpdate(MainActivity.this);
                 return "ok";
             } catch (Exception e) {
                 return "widget保存失败：" + e.getMessage();
+            }
+        }
+
+        /**
+         * JS 调用（通讯录模块）：读取系统通讯录，返回 JSON 数组字符串 [{name, phone}]。
+         * 未授权 READ_CONTACTS 时弹出系统权限申请并返回 "need-permission"（JS 端稍后重试）；
+         * 按号码去重（去掉空格/横线后相同视为同号，保留首个），上限 2000 条。
+         */
+        @JavascriptInterface
+        public String contactsRead() {
+            if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS}, 3001);
+                return "need-permission";
+            }
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                HashSet<String> seen = new HashSet<>();
+                android.database.Cursor c = getContentResolver().query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        new String[]{
+                                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                                ContactsContract.CommonDataKinds.Phone.NUMBER},
+                        null, null,
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC");
+                if (c != null) {
+                    try {
+                        while (c.moveToNext() && arr.length() < 2000) {
+                            String name = c.getString(0);
+                            String phone = c.getString(1);
+                            if (phone == null) continue;
+                            phone = phone.trim();
+                            if (phone.isEmpty()) continue;
+                            String key = phone.replace(" ", "").replace("-", "");
+                            if (!seen.add(key)) continue; // 同号去重，保留首个
+                            JSONObject o = new JSONObject();
+                            o.put("name", name == null ? "" : name);
+                            o.put("phone", phone);
+                            arr.put(o);
+                        }
+                    } finally {
+                        c.close();
+                    }
+                }
+                return arr.toString();
+            } catch (Exception e) {
+                return "err:" + e.getMessage();
+            }
+        }
+
+        /**
+         * JS 调用（通讯录模块）：向系统通讯录写入一条联系人（姓名 + 手机号码）。
+         * 未授权 WRITE_CONTACTS 时弹出系统权限申请并返回 "need-permission"；
+         * 空 name/phone 返回 "err-empty"，成功返回 "ok"，异常返回 "err:" + 简短信息。
+         */
+        @JavascriptInterface
+        public String contactInsert(final String name, final String phone) {
+            String n = name == null ? "" : name.trim();
+            String p = phone == null ? "" : phone.trim();
+            if (n.isEmpty() || p.isEmpty()) return "err-empty";
+            if (checkSelfPermission(android.Manifest.permission.WRITE_CONTACTS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.WRITE_CONTACTS}, 3002);
+                return "need-permission";
+            }
+            try {
+                ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+                // 新建空 RawContact
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+                        .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, null)
+                        .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, null)
+                        .build());
+                // 姓名行
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(ContactsContract.Data.MIMETYPE,
+                                ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, n)
+                        .build());
+                // 手机号码行
+                ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, 0)
+                        .withValue(ContactsContract.Data.MIMETYPE,
+                                ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, p)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE,
+                                ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
+                        .build());
+                getContentResolver().applyBatch(ContactsContract.AUTHORITY, ops);
+                return "ok";
+            } catch (Exception e) {
+                return "err:" + e.getMessage();
             }
         }
     }

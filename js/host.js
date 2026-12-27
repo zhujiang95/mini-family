@@ -3,7 +3,7 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.7.7',
+  VERSION: '1.9.0',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
   CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/60/90/180/365，0 = 全部
@@ -18,6 +18,7 @@ window.XJ = {
     { id: 'family-tree',   name: '族谱',     icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' },
     { id: 'car-care',      name: '爱车保养', icon: 'assets/icons/car-care.png',      url: 'modules/car-care/index.html' },
     { id: 'expiry-mgr',    name: '到期管家', icon: 'assets/icons/expiry-mgr.png',    url: 'modules/expiry-mgr/index.html' },
+    { id: 'belonging-mgr', name: '家当管理', icon: 'assets/icons/belonging-mgr.png', url: 'modules/belonging-mgr/index.html' },
     { id: 'memo-todo',     name: '备忘待办', icon: 'assets/icons/memo-todo.png',     url: 'modules/memo-todo/index.html' },
     { id: 'family-recipe', name: '家庭菜谱', icon: 'assets/icons/family-recipe.png', url: 'modules/family-recipe/index.html' },
     { id: 'weather-pro',   name: '天气预报', icon: 'assets/icons/weather-pro.png',   url: 'modules/weather-pro/index.html' },
@@ -25,7 +26,9 @@ window.XJ = {
     { id: 'family-finance', name: '家庭收支', icon: 'assets/icons/family-finance.png', url: 'modules/family-finance/index.html' },
     { id: 'growth-tracker', name: '生长记录', icon: 'assets/icons/growth-tracker.png', url: 'modules/growth-tracker/index.html' },
     { id: 'travel-plan',   name: '旅行规划', icon: 'assets/icons/travel-plan.png',   url: 'modules/travel-plan/index.html' },
-    { id: 'photo-book',    name: '照片书',   icon: 'assets/icons/photo-book.png',    url: 'modules/photo-book/index.html' }
+    { id: 'photo-book',    name: '照片书',   icon: 'assets/icons/photo-book.png',    url: 'modules/photo-book/index.html' },
+    { id: 'health-center', name: '健康中心', icon: 'assets/icons/health-center.png', url: 'modules/health-center/index.html' },
+    { id: 'contacts',      name: '通讯录',   icon: 'assets/icons/contacts.png',      url: 'modules/contacts/index.html' }
   ],
 
   // 城市预设（天气经纬度；默认济南，可改）
