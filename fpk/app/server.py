@@ -306,6 +306,23 @@ def migrate_legacy_data():
     return None
 
 
+def seed_ota_cfg():
+    # 随包预置默认 OTA 源（fpk/app/ota_cfg.default.json，build-fpk.ps1 生成）：
+    # 数据目录还没有 ota_cfg.json 时拷入默认；已有配置（含网页端改过的）一律不覆盖
+    dst = os.path.join(DATA_ROOT, 'ota_cfg.json')
+    if os.path.exists(dst):
+        return
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota_cfg.default.json')
+    if not os.path.exists(src):
+        return
+    try:
+        shutil.copyfile(src, dst)
+        with open(src, encoding='utf-8') as f:
+            print('ota config seeded: %s' % json.load(f).get('repo', ''), flush=True)
+    except OSError as e:
+        print('ota config seed failed: %s' % e, flush=True)
+
+
 def sync_installers():
     # 安装包归档：www/apk 下的 *.apk/*.fpk → <数据目录>/installers/，只保留最新。
     # 同名同字节数跳过，新版本覆盖；归档目录里不在当前包内的旧文件直接删除
@@ -937,6 +954,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     migrate_legacy_data()
+    seed_ota_cfg()
     _copied, _removed = sync_installers()
     if _copied or _removed:
         print('installers synced: +%s -%s' % (', '.join(_copied) or '-', ', '.join(_removed) or '-'),

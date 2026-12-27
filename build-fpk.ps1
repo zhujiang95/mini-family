@@ -8,6 +8,16 @@ $Dist = Join-Path (Split-Path -Parent $Root) '.dist\app'   # 工作区 .dist/app
 $WsRoot = Split-Path -Parent $Root                            # workspace root
 $Fnpack = Join-Path $WsRoot '.tools\fnpack.exe'
 
+# 0. Generate default OTA source config shipped inside the fpk:
+#    server.py 启动时若数据目录无 ota_cfg.json 则拷入此默认（已有配置不覆盖，见 seed_ota_cfg）
+#    proxy 为 Release 资产下载加速前缀；GitHub API 检查始终直连
+$OtaDefault = @{ repo = 'zhujiang95/mini-family'; proxy = 'https://ghfast.top/'; channel = 'stable' }
+$OtaJson = $OtaDefault | ConvertTo-Json -Compress
+New-Item -ItemType Directory -Force -Path (Join-Path $FpkDir 'app') | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $FpkDir 'app\ota_cfg.default.json'), $OtaJson,
+  (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "OTA default config generated (repo $($OtaDefault.repo))"
+
 # 1. Sync host web assets into fpk/app/www
 $Www = Join-Path $FpkDir 'app\www'
 if (Test-Path $Www) { Remove-Item $Www -Recurse -Force }
