@@ -406,15 +406,23 @@
 
   // ---------- 倒计时显示范围（卡片右上角 chips，与设置弹层共用 xj_cd_window） ----------
   // 取值与设置弹层 sel-cdwindow 完全一致：30/90/180/365/0（0=全部）+ 自定义天数 + feb（今年2月，含闰年）。
+  let cdRangeSync = null; // 卡片范围 chips 选中态同步（设置弹层保存后也要刷新）
+
   function initCdRange() {
     const box = $('cd-range');
     if (!box) return;
     const sync = () => {
       const cur = String(XJ.getCdWindow());
+      // 非档位预设的纯数字视为自定义天数，点亮「自定义」chip
+      const customNum = /^\d+$/.test(cur) &&
+        ['30', '60', '90', '180', '365', '0', 'feb'].indexOf(cur) < 0;
       box.querySelectorAll('button').forEach(b => {
-        b.classList.toggle('on', b.dataset.days === cur && b.dataset.days !== 'custom');
+        const on = (b.dataset.days === cur && b.dataset.days !== 'custom') ||
+          (b.dataset.days === 'custom' && customNum);
+        b.classList.toggle('on', !!on);
       });
     };
+    cdRangeSync = sync;
     // 自定义天数：行内展开小输入框 + 确定，避免 WebView 不支持的 prompt()
     function openCustom() {
       if (box.querySelector('.cd-custom-row')) return;
@@ -534,7 +542,7 @@
       if (!title || title._foldBound) return;
       title._foldBound = true;
       title.addEventListener('click', e => {
-        if (e.target.closest('.cd-range')) return; // 卡内下拉框操作不冒泡触发折叠
+        if (e.target.closest('#cd-range')) return; // 卡内月份快捷 chips（含自定义输入行）不冒泡触发折叠
         const st = loadCardFold();
         st[k] = !st[k]; // 点整块标题（含右侧 .btn-fold，冒泡到此）都切换
         saveCardFold(st);
@@ -557,7 +565,7 @@
     $('inp-server').value = XJ.getServer();
     fillCitySelect(XJ.getCity().name);
     $('sel-cdwindow').value = String(XJ.getCdWindow());
-    $('cd-range').value = $('sel-cdwindow').value; // 卡片下拉同步存量值
+    if (cdRangeSync) cdRangeSync(); // 卡片 chips 选中态同步存量值
     $('sel-theme').value = XJ.getTheme();
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
@@ -589,7 +597,7 @@
     const city = XJ.CITIES.find(c => c.name === name) || XJ.CITIES[0];
     XJ.setCity(city);
     XJ.setCdWindow($('sel-cdwindow').value);
-    $('cd-range').value = $('sel-cdwindow').value; // 设置保存后同步卡片下拉
+    if (cdRangeSync) cdRangeSync(); // 设置保存后同步卡片 chips 选中态
     XJ.setTheme($('sel-theme').value); // 外观变化 → theme.js 监听 xjthemechange 即时切换
     closeSettings();
     toast('已保存');
@@ -609,11 +617,39 @@
   }
 
   // ---------- 软件更新（NAS 端热更新，走 server.py /api/ota/*） ----------
-  // 流程：检查更新（对比本地 www/version.txt 与 GitHub Release）→ 更新（后台下载校验、原子换 www）→ 轮询进度 → 刷新页面
+  // 流程：检查更新（对比本地 www/version.txt 与 GitHub Release，API 不通自动走镜像固定地址）
+  //   → 更新（后台下载：断点续传+重试 → 校验 → 原子换 www）→ 轮询进度 → 刷新页面
+  // 失败提示：server 返回 code（错误码）/failStage（失败阶段）/http/bytes，界面拼装可排查信息，
+  //   提供「更新（重试）/查看日志/取消更新」操作；详细日志在 NAS <DATA_ROOT>/ota_update.log。
   let otaInfo = null;
   let otaTimer = null;
 
   function otaStatus(msg) { $('ota-status').textContent = msg; }
+
+  function fmtBytes(n) {
+    n = +n || 0;
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + 'GB';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + 'MB';
+    if (n >= 1024) return Math.round(n / 1024) + 'KB';
+    return n + 'B';
+  }
+
+  // 服务端失败信息 → 可排查文案（错误码/阶段/HTTP/进度 + 日志指引）
+  function otaFailText(j) {
+    const bits = [];
+    if (j && j.code) bits.push('错误码 ' + j.code);
+    if (j && j.failStage) bits.push('阶段 ' + j.failStage);
+    if (j && j.http) bits.push('HTTP ' + j.http);
+    if (j && j.bytes && j.bytes.total) {
+      const pct = Math.round((j.bytes.done || 0) * 100 / j.bytes.total);
+      bits.push('进度 ' + pct + '%（' + fmtBytes(j.bytes.done) + '/' + fmtBytes(j.bytes.total) + '）');
+    }
+    let t = (j && (j.msg || j.err)) || '未知错误';
+    if (bits.length) t += '［' + bits.join(' · ') + '］';
+    return t + '。可点「更新」重试（下载支持断点续传）；详情见「查看日志」。';
+  }
+
+  function otaRunning(run) { $('btn-ota-cancel').hidden = !run; }
 
   function otaCheck() {
     otaStatus('检查中…');
@@ -621,14 +657,18 @@
       if (!j || !j.ok) {
         otaInfo = null;
         $('btn-ota-apply').disabled = true;
-        otaStatus('检查失败：' + ((j && (j.err || j.msg)) || '网络不通') + (j && j.stale ? '（已显示最近缓存）' : ''));
+        otaStatus('检查失败：' + ((j && (j.msg || j.err)) || '网络不通') +
+          (j && j.code ? '［错误码 ' + j.code + '］' : '') +
+          (j && j.stale ? '（已显示最近缓存）' : ''));
         return;
       }
       otaInfo = j;
-      const cur = '当前 ' + j.local + '，最新 ' + j.remote;
+      const cur = '当前 ' + j.local + '，最新 ' + j.remote + (j.mirror ? '（镜像模式）' : '');
       if (j.update) {
         $('btn-ota-apply').disabled = false;
-        otaStatus('有新版本！' + cur + (j.force ? '【低于最低要求，建议立即更新】' : '') + '\n' + (j.notes || '').slice(0, 200));
+        otaStatus('有新版本！' + cur +
+          (j.force ? '【当前版本低于最低要求 ' + (j.minVer || '') + '，建议立即更新】' : '') +
+          '\n' + (j.notes || '').slice(0, 200));
       } else {
         $('btn-ota-apply').disabled = true;
         otaStatus('已是最新。' + cur);
@@ -637,16 +677,31 @@
   }
 
   function otaApply() {
-    if (!otaInfo || !otaInfo.update) return;
+    otaInfo = otaInfo || { update: true }; // 失败重试时 cache 里的 ok=false，但服务端仍可续传下载
     $('btn-ota-apply').disabled = true;
     otaStatus('开始更新…');
     fetch(apiBase() + '/api/ota/apply', { method: 'POST' })
       .then(r => r.json())
       .then(() => {
         clearInterval(otaTimer);
+        otaRunning(true);
         otaTimer = setInterval(otaPoll, 1200); // 轮询下载/校验/换目录进度
       })
-      .catch(e => otaStatus('更新失败：' + e.message));
+      .catch(e => { otaRunning(false); $('btn-ota-apply').disabled = false; otaStatus('更新失败：' + e.message); });
+  }
+
+  function otaCancel() {
+    fetch(apiBase() + '/api/ota/cancel', { method: 'POST' })
+      .then(() => otaStatus('正在取消…'))
+      .catch(() => { /* 下轮轮询会看到 cancel 状态 */ });
+  }
+
+  function otaLogView() {
+    fetch(apiBase() + '/api/ota/log').then(r => r.json()).then(j => {
+      const lines = (j && j.lines) || [];
+      otaStatus(lines.length ? '更新日志（最近 ' + lines.length + ' 行，完整文件：' + (j.path || '') + '）\n' +
+        lines.slice(-10).join('\n') : '暂无更新日志（' + ((j && j.path) || '') + '）');
+    }).catch(e => otaStatus('读取日志失败：' + e.message));
   }
 
   function otaPoll() {
@@ -655,14 +710,25 @@
       const pct = j.pct || 0;
       if (stage === 'done') {
         clearInterval(otaTimer);
+        otaRunning(false);
         otaStatus('更新完成（' + (j.version || '') + '），正在刷新…');
         setTimeout(() => location.reload(true), 1200); // 换包完成，整页强刷拿新资源
       } else if (stage === 'fail') {
         clearInterval(otaTimer);
-        otaStatus('更新失败：' + (j.msg || '未知错误'));
+        otaRunning(false);
+        otaStatus('更新失败：' + otaFailText(j));
+        $('btn-ota-apply').disabled = false; // 「更新」即重试，服务端断点续传
+      } else if (stage === 'cancel') {
+        clearInterval(otaTimer);
+        otaRunning(false);
+        otaStatus('已取消更新。' + (j.msg || ''));
         $('btn-ota-apply').disabled = false;
       } else if (stage) {
-        otaStatus(({ download: '下载中', verify: '校验中', swap: '替换文件', starting: '准备中' }[stage] || stage) + (pct ? ' ' + pct + '%' : '') + '…');
+        const name = { download: '下载中', verify: '校验中', extract: '解压中', swap: '替换文件', starting: '准备中' }[stage] || stage;
+        let extra = '';
+        if (j.bytes && j.bytes.total) extra = ' ' + fmtBytes(j.bytes.done) + '/' + fmtBytes(j.bytes.total) +
+          (j.resume ? '·续传' : '') + (j.attempt > 1 ? '·第' + j.attempt + '次' : '');
+        otaStatus(name + (pct ? ' ' + pct + '%' : '') + extra + '…');
       }
     }).catch(() => { /* 瞬时网络抖动忽略，下轮再查 */ });
   }
@@ -673,6 +739,8 @@
     if (!bc || !ba) return;
     bc.addEventListener('click', otaCheck);
     ba.addEventListener('click', otaApply);
+    $('btn-ota-cancel').addEventListener('click', otaCancel);
+    $('btn-ota-log').addEventListener('click', otaLogView);
   }
 
   // ---------- 数据备份（设置弹层内，走 NAS 数据中心 API） ----------

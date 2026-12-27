@@ -16,6 +16,10 @@
 //   belDue:[{id,text,icon,cat,days}]≤8  家当临期（含已过期，按剩余天数升序）
 //   belQuick:[{id,key,name,icon,color,n}]≤8 家当快捷分类（quick=1 的分类 + 计数）
 //   roles:[name..]             成员/角色列表（展示用）
+//   wTodo:[{id,text,done,due,pri,q}]≤10  待办清单小组件（可交互：按 xj_widget_cfg.todo 过滤排序）
+//   wQuadList:[{id,text,done,due,pri,q}]≤40 四象限列表小组件（按 xj_widget_cfg.quad 过滤）
+//   cfg:{todo:{role,showDone,count,sort,showDue,opacity},
+//        quad:{role,showDone,count,q,sort,opacity}} 组件配置（Android 端读 opacity 换背景档）
 //   ver                        应用版本
 //
 // 刷新策略：应用启动（主页加载后推送）/ 数据变更（模块页改动后 XJWidget.push()）/
@@ -253,6 +257,67 @@
     return String(it.roleName || '');
   }
 
+  // ---------- 小组件自身配置（req9：待办/四象限组件可交互+个性化） ----------
+  // 存 localStorage xj_widget_cfg（新键，旧版本无此键走默认值；memo-todo 组件内设置页读写）：
+  //   todo/quad 各自：role('all'|'__none__'|roleId) showDone count(3..10) sort('due'|'default')
+  //                   showDue；quad 另有 q(0..3 预选象限)；opacity(1 最透..4 不透明)
+  var WCFG_DEF = {
+    todo: { role: 'all', showDone: false, count: 6, sort: 'due', showDue: true, opacity: 3 },
+    quad: { role: 'all', showDone: false, count: 6, q: 0, sort: 'due', showDue: true, opacity: 3 }
+  };
+  function widgetCfg() {
+    var c = readJSON('xj_widget_cfg', null) || {};
+    function fix(sec) {
+      var d = WCFG_DEF[sec], o = {}, v;
+      for (var k in d) {
+        v = c[sec] ? c[sec][k] : undefined;
+        o[k] = (v === undefined || v === null || v === '') ? d[k] : v;
+      }
+      o.count = Math.min(10, Math.max(3, parseInt(o.count, 10) || d.count));
+      var opv = parseInt(o.opacity, 10);
+      o.opacity = isNaN(opv) ? d.opacity : Math.min(4, Math.max(1, opv)); // 0/9 等非法值钳到档位
+      if (sec === 'quad') o.q = Math.min(3, Math.max(0, parseInt(o.q, 10) || 0));
+      o.showDone = !!o.showDone;
+      o.showDue = !!o.showDue;
+      return o;
+    }
+    return { todo: fix('todo'), quad: fix('quad') };
+  }
+  function cfgRoleMatch(it, role) {
+    if (!role || role === 'all') return true;
+    var rid = String(it.roleId || '');
+    return role === '__none__' ? !rid : rid === role;
+  }
+  function dueSortVal(it) {
+    var d = parseD(it.due);
+    return d ? d.getTime() : Infinity; // 无截止日的排后面
+  }
+  function wRowOf(it) {
+    return { id: it.id, text: it.text, done: !!it.done, due: it.due || '',
+             pri: parseInt(it.pri, 10) || 0, q: Math.min(3, Math.max(0, parseInt(it.q, 10) || 0)) };
+  }
+  // 待办清单小组件数据（req9.2）：带 id/done 供组件内勾选，按配置过滤/排序/截断
+  function widgetTodoList(cfg) {
+    var rows = mtItems().filter(function (it) {
+      return it && it.text && cfgRoleMatch(it, cfg.role) && (cfg.showDone || !it.done);
+    });
+    if (cfg.sort === 'due') {
+      rows.sort(function (a, b) {
+        if (!!a.done !== !!b.done) return a.done ? 1 : -1; // 已完成沉底
+        return dueSortVal(a) - dueSortVal(b);
+      });
+    }
+    return rows.slice(0, cfg.count).map(wRowOf);
+  }
+  // 四象限列表小组件数据（req9.3）：Provider 按 q 过滤出本象限条目
+  function widgetQuadList(cfg) {
+    var rows = mtItems().filter(function (it) {
+      return it && it.text && cfgRoleMatch(it, cfg.role) && (cfg.showDone || !it.done);
+    });
+    if (cfg.sort === 'due') rows.sort(function (a, b) { return dueSortVal(a) - dueSortVal(b); });
+    return rows.slice(0, 40).map(wRowOf);
+  }
+
   function widgetMemo(now) {
     var quadCfg = readJSON('mt_quad_v1', {}) || {};
     var quad = QUAD_NAMES.map(function (name, i) {
@@ -333,6 +398,7 @@
     var memo = widgetMemo(now);
     var cal = calToday(stripD(now));
     var bel = belData(now);
+    var wcfg = widgetCfg();
     var roles = (readJSON('mt_roles_v1', []) || [])
       .filter(function (r) { return r && r.name && !r.del; })
       .map(function (r) { return r.name; });
@@ -353,6 +419,9 @@
       dueSoon: memo.dueSoon,
       belDue: bel.due,
       belQuick: bel.quick,
+      wTodo: widgetTodoList(wcfg.todo),
+      wQuadList: widgetQuadList(wcfg.quad),
+      cfg: wcfg,
       roles: roles.slice(0, 12),
       ver: (window.XJ && XJ.VERSION) || ''
     };

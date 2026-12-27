@@ -1,9 +1,6 @@
 package com.zhujiang.xiaojiating;
 
-import android.appwidget.AppWidgetManager;
-import android.content.ComponentName;
 import android.content.Context;
-import android.widget.RemoteViews;
 
 /** 象限待办列表小组件：q1 重要不紧急 */
 public class XjtQuadList1WidgetProvider extends XjtQuadListBase {
@@ -18,10 +15,8 @@ public class XjtQuadList1WidgetProvider extends XjtQuadListBase {
         return XjtQuadList1WidgetProvider.class;
     }
 
-    /** JS 桥写完数据后由 MainActivity 一并调用，刷新全部实例 */
+    /** JS 桥写完数据后由 MainActivity 一并调用；逐实例刷新（requestCode 含 widgetId） */
     public static void pushUpdate(Context context) {
-        AppWidgetManager.getInstance(context).updateAppWidget(
-                new ComponentName(context, XjtQuadList1WidgetProvider.class),
-                XjtQuadListBase.buildViews(context, 1));
+        pushAll(context, XjtQuadList1WidgetProvider.class, 1);
     }
 }

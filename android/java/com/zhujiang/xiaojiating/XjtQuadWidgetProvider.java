@@ -54,22 +54,31 @@ public class XjtQuadWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.wq_c3, pi);
 
         JSONObject data = XjtWidgetUtil.readData(context);
+        boolean night = XjtWidgetUtil.isNight(context);
+        // 深浅色主题（req9.1）：背景按 70% 档（本组件无 cfg 配置），全部文字按夜色覆盖
+        applyTheme(views, night);
+        views.setTextColor(R.id.wq_title, XjtWidgetUtil.colorTitle(night));
+        views.setTextColor(R.id.wq_time, XjtWidgetUtil.colorSecondary(night));
+
         if (data == null) {
-            showEmpty(views, XjtWidgetUtil.PLACEHOLDER);
+            showEmpty(views, XjtWidgetUtil.PLACEHOLDER, night);
             XjtWidgetUtil.setFooter(views, R.id.wq_time, null);
             return views;
         }
 
         JSONArray quad = data.optJSONArray("quad");
         if (quad == null || quad.length() == 0) {
-            showEmpty(views, "暂无象限数据");
+            showEmpty(views, "暂无象限数据", night);
         } else {
             views.setViewVisibility(R.id.wq_empty, View.GONE);
             for (int i = 0; i < 4; i++) {
                 JSONObject o = i < quad.length() ? quad.optJSONObject(i) : null;
                 views.setTextViewText(tileIconId(i), o == null ? "" : o.optString("icon", ""));
+                views.setTextColor(tileIconId(i), XjtWidgetUtil.colorSecondary(night));
                 views.setTextViewText(tileCountId(i), String.valueOf(o == null ? 0 : o.optInt("n", 0)));
+                views.setTextColor(tileCountId(i), XjtWidgetUtil.colorTitle(night));
                 views.setTextViewText(tileNameId(i), o == null ? "" : o.optString("name", ""));
+                views.setTextColor(tileNameId(i), XjtWidgetUtil.colorSecondary(night));
                 views.setViewVisibility(tileCellId(i), View.VISIBLE);
             }
         }
@@ -77,9 +86,19 @@ public class XjtQuadWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
+    /** 深浅色换肤（req9.1）：根容器换 8 档背景，格子底色亮暗两套 */
+    private static void applyTheme(RemoteViews views, boolean night) {
+        XjtWidgetUtil.applyBg(views, R.id.wq_root, night, 3);
+        for (int i = 0; i < 4; i++) {
+            views.setInt(tileCellId(i), "setBackgroundResource",
+                    night ? R.drawable.widget_tile_bg_dark : R.drawable.widget_tile_bg);
+        }
+    }
+
     /** 空态：显示占位文案并隐藏 2 行格子 */
-    private static void showEmpty(RemoteViews views, String text) {
+    private static void showEmpty(RemoteViews views, String text, boolean night) {
         views.setTextViewText(R.id.wq_empty, text);
+        views.setTextColor(R.id.wq_empty, XjtWidgetUtil.colorSecondary(night));
         views.setViewVisibility(R.id.wq_empty, View.VISIBLE);
         for (int i = 0; i < 4; i++) {
             views.setViewVisibility(tileCellId(i), View.GONE);

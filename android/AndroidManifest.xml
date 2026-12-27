@@ -1,8 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="27"
-    android:versionName="2.0.0">
+    android:versionCode="28"
+    android:versionName="2.1.0">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
@@ -106,6 +106,13 @@
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_belquick_info"/>
+    </receiver>
+    <!-- 待办清单交互组件（4×3，req9.2）：行点击勾选/取消、＋快捷新增、⚙组件设置，共用 widget_data.json -->
+    <receiver android:name=".XjtTodoWidgetProvider" android:label="待办清单" android:exported="false">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_todo_info"/>
     </receiver>
   </application>
 </manifest>

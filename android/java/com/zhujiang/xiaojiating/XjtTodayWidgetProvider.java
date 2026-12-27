@@ -55,9 +55,16 @@ public class XjtTodayWidgetProvider extends AppWidgetProvider {
                 XjtWidgetUtil.openMain(context, XjtWidgetUtil.MOD_MEMO, "", REQ_TITLE));
 
         JSONObject data = XjtWidgetUtil.readData(context);
+        boolean night = XjtWidgetUtil.isNight(context);
+        // 深浅色主题（req9.1）：背景按 70% 档（本组件无 cfg 配置），全部文字按夜色覆盖
+        applyTheme(views, night);
+        views.setTextColor(R.id.wt_title, XjtWidgetUtil.colorTitle(night));
+        views.setTextColor(R.id.wt_time, XjtWidgetUtil.colorSecondary(night));
+
         if (data == null) {
             views.setTextViewText(R.id.wt_title, "今日待办");
             XjtWidgetUtil.showListEmpty(views, R.id.wt_empty, XjtWidgetUtil.PLACEHOLDER, rowIds(), sepIds());
+            views.setTextColor(R.id.wt_empty, XjtWidgetUtil.colorSecondary(night));
             XjtWidgetUtil.setFooter(views, R.id.wt_time, null);
             return views;
         }
@@ -67,6 +74,7 @@ public class XjtTodayWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.wt_title, "今日待办 · " + count + "条");
         if (count == 0) {
             XjtWidgetUtil.showListEmpty(views, R.id.wt_empty, EMPTY_TEXT, rowIds(), sepIds());
+            views.setTextColor(R.id.wt_empty, XjtWidgetUtil.colorSecondary(night));
             XjtWidgetUtil.setFooter(views, R.id.wt_time, data);
             return views;
         }
@@ -91,6 +99,13 @@ public class XjtTodayWidgetProvider extends AppWidgetProvider {
         XjtWidgetUtil.setSeparators(views, sepIds(), shown);
         XjtWidgetUtil.setFooter(views, R.id.wt_time, data);
         return views;
+    }
+
+    /** 深浅色换肤（req9.1）：根容器换 8 档背景，行/分隔线按夜色覆盖 */
+    private static void applyTheme(RemoteViews views, boolean night) {
+        XjtWidgetUtil.applyBg(views, R.id.wt_root, night, 3);
+        for (int id : rowIds()) views.setTextColor(id, XjtWidgetUtil.colorBody(night));
+        for (int id : sepIds()) views.setInt(id, "setBackgroundColor", XjtWidgetUtil.colorLine(night));
     }
 
     private static int[] rowIds() {

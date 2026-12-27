@@ -24,8 +24,7 @@ public class XjtBelDueWidgetProvider extends AppWidgetProvider {
     private static final int REQ_ROW_BASE = 320;
     private static final int REQ_TITLE = 324;
 
-    /** 行文字颜色：正常深棕 / 已过期红 */
-    private static final int COLOR_TEXT = 0xFF4A3B2A;
+    /** 行文字颜色：已过期红（深浅色共用，暗底上仍可读） */
     private static final int COLOR_OVERDUE = 0xFFC0392B;
 
     /** 整卡无数据时的空态文案 */
@@ -58,9 +57,16 @@ public class XjtBelDueWidgetProvider extends AppWidgetProvider {
                 XjtWidgetUtil.openMain(context, XjtWidgetUtil.MOD_BELONGING, "", REQ_TITLE));
 
         JSONObject data = XjtWidgetUtil.readData(context);
+        boolean night = XjtWidgetUtil.isNight(context);
+        // 深浅色主题（req9.1）：背景按 70% 档（本组件无 cfg 配置），全部文字按夜色覆盖
+        applyTheme(views, night);
+        views.setTextColor(R.id.wbd_title, XjtWidgetUtil.colorTitle(night));
+        views.setTextColor(R.id.wbd_time, XjtWidgetUtil.colorSecondary(night));
+
         if (data == null) {
             views.setTextViewText(R.id.wbd_title, "家当临期");
             XjtWidgetUtil.showListEmpty(views, R.id.wbd_empty, XjtWidgetUtil.PLACEHOLDER, rowIds(), sepIds());
+            views.setTextColor(R.id.wbd_empty, XjtWidgetUtil.colorSecondary(night));
             XjtWidgetUtil.setFooter(views, R.id.wbd_time, null);
             return views;
         }
@@ -70,6 +76,7 @@ public class XjtBelDueWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.wbd_title, "家当临期 · " + count + "条");
         if (count == 0) {
             XjtWidgetUtil.showListEmpty(views, R.id.wbd_empty, EMPTY_TEXT, rowIds(), sepIds());
+            views.setTextColor(R.id.wbd_empty, XjtWidgetUtil.colorSecondary(night));
             XjtWidgetUtil.setFooter(views, R.id.wbd_time, data);
             return views;
         }
@@ -91,7 +98,7 @@ public class XjtBelDueWidgetProvider extends AppWidgetProvider {
             if (!cat.isEmpty()) sb.append(" · ").append(cat);
             sb.append(" · ").append(XjtWidgetUtil.daysText(days));
             views.setTextViewText(rowId(i), sb.toString());
-            views.setTextColor(rowId(i), days < 0 ? COLOR_OVERDUE : COLOR_TEXT);
+            views.setTextColor(rowId(i), days < 0 ? COLOR_OVERDUE : XjtWidgetUtil.colorBody(night));
             views.setViewVisibility(rowId(i), View.VISIBLE);
             shown[i] = true;
             views.setOnClickPendingIntent(rowId(i), XjtWidgetUtil.openMain(
@@ -100,6 +107,12 @@ public class XjtBelDueWidgetProvider extends AppWidgetProvider {
         XjtWidgetUtil.setSeparators(views, sepIds(), shown);
         XjtWidgetUtil.setFooter(views, R.id.wbd_time, data);
         return views;
+    }
+
+    /** 深浅色换肤（req9.1）：根容器换 8 档背景，行/分隔线按夜色覆盖（正常行色在行循环里按天数定） */
+    private static void applyTheme(RemoteViews views, boolean night) {
+        XjtWidgetUtil.applyBg(views, R.id.wbd_root, night, 3);
+        for (int id : sepIds()) views.setInt(id, "setBackgroundColor", XjtWidgetUtil.colorLine(night));
     }
 
     private static int[] rowIds() {

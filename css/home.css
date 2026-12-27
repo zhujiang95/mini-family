@@ -250,6 +250,9 @@ html[data-theme="dark"] .cd-chips button.on { background: #2f8f68; border-color:
 }
 .btn.primary { background: var(--zhu); border-color: var(--zhu); color: #FFF4E0; }
 .test-result { min-height: 20px; margin-top: 12px; font-size: 13px; color: var(--text-muted); text-align: center; }
+#ota-status { text-align: left; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow-y: auto; }
+.btn.danger { border-color: #d9534f; color: #d9534f; }
+html[data-theme="dark"] .btn.danger { border-color: #e06c5e; color: #e06c5e; }
 
 /* Toast */
 #toast {

@@ -2,9 +2,13 @@ package com.zhujiang.xiaojiating;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentProviderOperation;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -13,6 +17,8 @@ import android.os.Bundle;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -51,6 +57,24 @@ public class MainActivity extends Activity {
     private boolean updateChecked = false; // 每次进程启动只检查一次
     private String pendingInstall = null;  // 已下载待安装的 APK；授权「安装未知应用」后回来自动续装
 
+    /** 相册/文件选择请求码（WebChromeClient.onShowFileChooser 的配套 onActivityResult） */
+    private static final int FILE_CHOOSER_REQUEST = 1101;
+
+    /** 进行中的文件选择回调：onShowFileChooser 登记，onActivityResult 消费后置 null */
+    private ValueCallback<Uri[]> fileUploadCallback;
+
+    /**
+     * 系统深浅色切换监听（req9.1）：ACTION_CONFIGURATION_CHANGED 只能运行时注册（manifest 静态注册收不到），
+     * 收到后全量刷新全部小组件，组件即时跟随系统深浅色换背景/文字。
+     * 进程不在运行时收不到广播，组件保持旧配色，等下次打开应用（任何一次 refreshAllWidgets 触发）时按新主题重绘。
+     */
+    private final BroadcastReceiver themeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) refreshAllWidgets();
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -75,6 +99,47 @@ public class MainActivity extends Activity {
         });
         // 深链路由：小组件点击带 open/arg extra → 直接打开对应模块页，否则维持主页
         routeIntent(getIntent());
+
+        // 关键：Android 5.0+ 的 WebView 中 <input type=file> 必须由实现了 onShowFileChooser
+        // 的 WebChromeClient 接管，否则模块内「拍照/从相册选择」点击无任何反应（族谱头像/
+        // 家当照片/健康报告同此根因）。
+        webView.setWebChromeClient(new FileChooserChromeClient());
+
+        // 注册系统深浅色监听：RECEIVER_NOT_EXPORTED 需 API 33+（低版本两参重载即可，系统广播不受导出限制）
+        IntentFilter themeFilter = new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(themeReceiver, themeFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(themeReceiver, themeFilter);
+        }
+    }
+
+    /** 全量刷新桌面全部小组件（与 saveWidgetData 的清单保持一致；个别失败不影响其余） */
+    private void refreshAllWidgets() {
+        Class<?>[] widgets = widgetClasses();
+        for (Class<?> w : widgets) {
+            try {
+                w.getMethod("pushUpdate", Context.class).invoke(null, this);
+            } catch (Exception e) {
+                // 单个组件刷新失败（无实例/反射异常）时跳过，其余组件继续刷新
+            }
+        }
+    }
+
+    /** 全部小组件 receiver 清单（saveWidgetData 与深浅色刷新共用） */
+    private static Class<?>[] widgetClasses() {
+        return new Class<?>[]{XjtWidgetProvider.class, XjtListWidgetProvider.class,
+                XjtQuadWidgetProvider.class, XjtQuadList0WidgetProvider.class,
+                XjtQuadList1WidgetProvider.class, XjtQuadList2WidgetProvider.class,
+                XjtQuadList3WidgetProvider.class, XjtTodayWidgetProvider.class,
+                XjtDueWidgetProvider.class, XjtBelDueWidgetProvider.class,
+                XjtBelQuickWidgetProvider.class, XjtTodoWidgetProvider.class};
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        unregisterReceiver(themeReceiver); // 与 onCreate 的注册配对，避免 Activity 重建后泄漏
     }
 
     /**
@@ -98,6 +163,63 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent); // singleTask 复用实例，同步 getIntent 供后续读取
         routeIntent(intent); // 小组件点击复用已打开实例，路由到目标模块页
+    }
+
+    /**
+     * 相册/文件选择：把模块 JS 侧 input[type=file].click() 转发到系统选择器
+     * （ACTION_GET_CONTENT，仅图片），结果经 onActivityResult 回传给 WebView。
+     * 不实现 onShowFileChooser 时旧版 WebView 直接吞掉点击，这正是模块内
+     * 「从相册选择」无反应的根因。
+     */
+    private class FileChooserChromeClient extends WebChromeClient {
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            // 上一次选择未结束又来新请求：先释放旧回调（必须回传一次，否则 WebView 拒绝后续弹窗）
+            if (fileUploadCallback != null) {
+                fileUploadCallback.onReceiveValue(null);
+                fileUploadCallback = null;
+            }
+            fileUploadCallback = callback;
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*"); // 模块内均为头像/照片场景
+            if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true); // 家当/生活相册支持多选
+            }
+            try {
+                startActivityForResult(Intent.createChooser(intent, "选择图片"), FILE_CHOOSER_REQUEST);
+            } catch (Exception e) {
+                // 设备无可用相册/文件应用：立即回传 null，让页面恢复可再次唤起
+                fileUploadCallback = null;
+                callback.onReceiveValue(null);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQUEST && fileUploadCallback != null) {
+            ValueCallback<Uri[]> cb = fileUploadCallback;
+            fileUploadCallback = null;
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null) { // 多选
+                    int n = clip.getItemCount();
+                    results = new Uri[n];
+                    for (int i = 0; i < n; i++) results[i] = clip.getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            cb.onReceiveValue(results);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
@@ -310,20 +432,15 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面全部实例（11 个 Provider） */
+        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面全部实例（12 个 Provider） */
         @JavascriptInterface
         public String saveWidgetData(String json) {
             try {
                 FileOutputStream fos = openFileOutput("widget_data.json", MODE_PRIVATE);
                 fos.write(json.getBytes("UTF-8"));
                 fos.close();
-                // 全部小组件逐一刷新（新增组件记得把 pushUpdate 加进本清单）
-                Class<?>[] widgets = {XjtWidgetProvider.class, XjtListWidgetProvider.class,
-                        XjtQuadWidgetProvider.class, XjtQuadList0WidgetProvider.class,
-                        XjtQuadList1WidgetProvider.class, XjtQuadList2WidgetProvider.class,
-                        XjtQuadList3WidgetProvider.class, XjtTodayWidgetProvider.class,
-                        XjtDueWidgetProvider.class, XjtBelDueWidgetProvider.class,
-                        XjtBelQuickWidgetProvider.class};
+                // 全部小组件逐一刷新（新增组件记得加进 widgetClasses 清单）
+                Class<?>[] widgets = widgetClasses();
                 for (Class<?> w : widgets) {
                     w.getMethod("pushUpdate", Context.class).invoke(null, MainActivity.this);
                 }

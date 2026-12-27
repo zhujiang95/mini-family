@@ -75,6 +75,13 @@ public class XjtListWidgetProvider extends AppWidgetProvider {
     private static RemoteViews buildViews(Context context) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_list_layout);
 
+        // 深浅色主题（req9.1）：背景按 70% 档（本组件无 cfg 配置），全部文字按夜色覆盖
+        boolean night = XjtWidgetUtil.isNight(context);
+        XjtWidgetUtil.applyBg(views, R.id.widget_root, night, 3);
+        views.setTextColor(R.id.tvl_date, XjtWidgetUtil.colorTitle(night));
+        views.setTextColor(R.id.tvl_quad, XjtWidgetUtil.colorSecondary(night));
+        for (int i = 0; i < MAX_ROWS; i++) views.setTextColor(rowId(i), XjtWidgetUtil.colorBody(night));
+
         Calendar now = Calendar.getInstance();
         views.setTextViewText(R.id.tvl_date,
                 (now.get(Calendar.MONTH) + 1) + "月" + now.get(Calendar.DAY_OF_MONTH) + "日 "
@@ -88,7 +95,7 @@ public class XjtListWidgetProvider extends AppWidgetProvider {
         JSONObject data = onDataReady(context);
         if (data == null) {
             views.setTextViewText(R.id.tvl_quad, "");
-            setText(context, views, 0, PLACEHOLDER);
+            setText(context, views, 0, PLACEHOLDER, night);
             hideFrom(views, 1);
             return views;
         }
@@ -142,13 +149,17 @@ public class XjtListWidgetProvider extends AppWidgetProvider {
         }
 
         for (int i = 0; i < MAX_ROWS; i++) {
-            if (i < ri && rows[i] != null) setText(context, views, i, rows[i]);
+            if (i < ri && rows[i] != null) setText(context, views, i, rows[i], night);
             else views.setViewVisibility(rowId(i), View.GONE);
         }
         return views;
     }
 
-    private static void setText(Context context, RemoteViews views, int i, String text) {
+    /** 行渲染：正文色按深浅色取；占位行（数据缺失）用次要色 */
+    private static void setText(Context context, RemoteViews views, int i, String text, boolean night) {
+        boolean placeholder = PLACEHOLDER.equals(text);
+        views.setTextColor(rowId(i), placeholder
+                ? XjtWidgetUtil.colorSecondary(night) : XjtWidgetUtil.colorBody(night));
         views.setTextViewText(rowId(i), text);
         views.setViewVisibility(rowId(i), View.VISIBLE);
     }
