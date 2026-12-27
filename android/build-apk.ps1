@@ -31,8 +31,9 @@ foreach ($d in @('assets', 'css', 'js')) {
 }
 # sync modules from sibling projects (module projects are the single source of truth)
 # keep this list identical to build-fpk.ps1
-foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
-                 'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
+# 到期管家 expiry-mgr / 账号管家 account-vault 已于 2.0.0 合并进 belonging-mgr 并退役，不再打包
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'memo-todo',
+                 'family-recipe', 'weather-pro', 'family-finance',
                  'growth-tracker', 'travel-plan', 'photo-book', 'belonging-mgr',
                  'health-center', 'contacts')) {
   $src = Join-Path (Split-Path -Parent $Proj) "$m"
@@ -51,8 +52,10 @@ foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo
 # 2a. Generate R.java first (XjtWidgetProvider references widget layout/drawable/id resources)
 New-Item -ItemType Directory -Force -Path "$Out\gen" | Out-Null
 & "$BT\aapt.exe" package -f -m -J "$Out\gen" -M (Join-Path $Root 'AndroidManifest.xml') -S (Join-Path $Root 'res') -I $AndroidJar
-Write-Host "Compiling MainActivity..."
-javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -sourcepath "$Out\gen" -d "$Out\obj" (Join-Path $Root 'java\com\zhujiang\xiaojiating\MainActivity.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\UpdateFileProvider.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\XjtWidgetProvider.java') (Join-Path $Root 'java\com\zhujiang\xiaojiating\XjtListWidgetProvider.java')
+# compile every java source under java/ (MainActivity + all widget providers + util)
+$JavaSrc = (Get-ChildItem (Join-Path $Root 'java') -Recurse -Filter *.java).FullName
+Write-Host ("Compiling " + $JavaSrc.Count + " java sources...")
+javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -sourcepath "$Out\gen" -d "$Out\obj" $JavaSrc
 & "$BT\d8.bat" --release --lib $AndroidJar --output "$Out\dex" (Get-ChildItem "$Out\obj" -Recurse -Filter *.class).FullName
 
 # 3. Package manifest + assets -> unsigned APK

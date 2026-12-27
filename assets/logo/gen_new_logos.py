@@ -5,7 +5,7 @@ Same design family as gen_memo_logo.py: rounded square base + simple cream
 shapes, drawn at 4x supersample then downsampled for anti-aliasing.
 Outputs: assets/logo/<mod>-512.png and assets/icons/<mod>.png (96).
 
-Modules: family-recipe, weather-pro, account-vault,
+Modules: family-recipe, weather-pro,
          family-finance, growth-tracker, travel-plan
 """
 import os
@@ -81,23 +81,6 @@ def draw_weather():
     return img
 
 
-def draw_vault():
-    # shield + keyhole, deep blue-grey base
-    img, d = base((94, 110, 141))  # slate blue
-    # shield body: circle top + tapered bottom via polygon
-    d.polygon(
-        [(256 * SS, 120 * SS), (400 * SS, 170 * SS), (400 * SS, 300 * SS),
-         (256 * SS, 430 * SS), (112 * SS, 300 * SS), (112 * SS, 170 * SS)],
-        fill=CREAM)
-    # keyhole: circle + stem
-    circle(d, 256, 250, 46, (94, 110, 141))
-    d.rounded_rectangle([238 * SS, 250 * SS, 274 * SS, 340 * SS], radius=18 * SS,
-                        fill=(94, 110, 141))
-    # small star accent top-right
-    circle(d, 400, 110, 30, SUN)
-    return img
-
-
 def draw_finance():
     # coins stack + rising arrow, green base
     img, d = base((88, 140, 90))  # fresh green
@@ -154,7 +137,6 @@ def main():
     mods = [
         ("family-recipe", draw_recipe),
         ("weather-pro", draw_weather),
-        ("account-vault", draw_vault),
         ("family-finance", draw_finance),
         ("growth-tracker", draw_growth),
         ("travel-plan", draw_travel),

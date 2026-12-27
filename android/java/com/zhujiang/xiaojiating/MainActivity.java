@@ -3,6 +3,7 @@ package com.zhujiang.xiaojiating;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ContentProviderOperation;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -72,7 +73,31 @@ public class MainActivity extends Activity {
                         v -> checkUpdate(resolveServer(v)));
             }
         });
-        webView.loadUrl("file:///android_asset/www/index.html");
+        // 深链路由：小组件点击带 open/arg extra → 直接打开对应模块页，否则维持主页
+        routeIntent(getIntent());
+    }
+
+    /**
+     * 桌面小组件深链路由：extra open=模块目录名（memo-todo 等）、arg=查询串（无 ?）。
+     * 有 open → 加载模块页（如 file:///android_asset/www/modules/memo-todo/index.html?tab=quad）；
+     * 无 open（桌面图标正常启动）→ 维持现状加载主页 index.html。
+     */
+    private void routeIntent(Intent intent) {
+        String open = intent == null ? null : intent.getStringExtra("open");
+        if (open == null || open.isEmpty()) {
+            webView.loadUrl("file:///android_asset/www/index.html");
+            return;
+        }
+        String arg = intent.getStringExtra("arg");
+        webView.loadUrl("file:///android_asset/www/modules/" + open + "/index.html"
+                + (arg == null || arg.isEmpty() ? "" : "?" + arg));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent); // singleTask 复用实例，同步 getIntent 供后续读取
+        routeIntent(intent); // 小组件点击复用已打开实例，路由到目标模块页
     }
 
     @Override
@@ -285,15 +310,23 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面实例（信息型 + 列表型） */
+        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面全部实例（11 个 Provider） */
         @JavascriptInterface
         public String saveWidgetData(String json) {
             try {
                 FileOutputStream fos = openFileOutput("widget_data.json", MODE_PRIVATE);
                 fos.write(json.getBytes("UTF-8"));
                 fos.close();
-                XjtWidgetProvider.pushUpdate(MainActivity.this);
-                XjtListWidgetProvider.pushUpdate(MainActivity.this);
+                // 全部小组件逐一刷新（新增组件记得把 pushUpdate 加进本清单）
+                Class<?>[] widgets = {XjtWidgetProvider.class, XjtListWidgetProvider.class,
+                        XjtQuadWidgetProvider.class, XjtQuadList0WidgetProvider.class,
+                        XjtQuadList1WidgetProvider.class, XjtQuadList2WidgetProvider.class,
+                        XjtQuadList3WidgetProvider.class, XjtTodayWidgetProvider.class,
+                        XjtDueWidgetProvider.class, XjtBelDueWidgetProvider.class,
+                        XjtBelQuickWidgetProvider.class};
+                for (Class<?> w : widgets) {
+                    w.getMethod("pushUpdate", Context.class).invoke(null, MainActivity.this);
+                }
                 return "ok";
             } catch (Exception e) {
                 return "widget保存失败：" + e.getMessage();

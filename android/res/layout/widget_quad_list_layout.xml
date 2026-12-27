@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 象限待办列表小组件（4×3，4 个象限 receiver 共用）：标题=象限名+计数，4 行空心圆环待办，奶油米色风 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wql_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_cream_bg"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/wql_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#4A3B2A"
+            android:text="重要且紧急 · 0"/>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"/>
+
+        <TextView
+            android:id="@+id/wql_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="10sp"
+            android:textColor="#9A8B72"
+            android:visibility="gone"
+            android:text=""/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/wql_r0"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textSize="13sp"
+        android:textColor="#4A3B2A"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:drawableStart="@drawable/widget_ring"
+        android:drawablePadding="6dp"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_s0"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="4dp"
+        android:background="#E8E0CC"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_r1"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textSize="13sp"
+        android:textColor="#4A3B2A"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:drawableStart="@drawable/widget_ring"
+        android:drawablePadding="6dp"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_s1"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="4dp"
+        android:background="#E8E0CC"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_r2"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textSize="13sp"
+        android:textColor="#4A3B2A"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:drawableStart="@drawable/widget_ring"
+        android:drawablePadding="6dp"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_s2"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="4dp"
+        android:background="#E8E0CC"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_r3"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textSize="13sp"
+        android:textColor="#4A3B2A"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:drawableStart="@drawable/widget_ring"
+        android:drawablePadding="6dp"
+        android:visibility="gone"
+        android:text=""/>
+
+    <TextView
+        android:id="@+id/wql_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:textSize="12sp"
+        android:textColor="#9A8B72"
+        android:visibility="gone"
+        android:text=""/>
+</LinearLayout>

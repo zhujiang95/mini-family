@@ -107,12 +107,12 @@
       const chip = $('date-wx');
       if (!chip) return;
       if (!data || !data.ok) {
-        lastWx = null; // 无数据 → 小组件里 wx 置 null
+        lastWx = null;
         chip.classList.add('hidden');
-        XJWidget.push();
-        return;
+        return; // 保留上次成功的 xj_last_wx 缓存，小组件继续展示旧天气
       }
       lastWx = { icon: data.icon || '', text: data.text || '', temp: data.temp || '', city: data.city || '' };
+      try { localStorage.setItem('xj_last_wx', JSON.stringify(lastWx)); } catch (e) { /* 忽略 */ }
       chip.classList.remove('hidden');
       chip.innerHTML =
         '<span class="wx-icon">' + (data.icon || '') + '</span>' +
@@ -303,20 +303,7 @@
     return n;
   }
 
-  // 到期管家：未处理 且 已过期或 7 天内到期 → 计 1
-  function expiryBadge() {
-    const items = readJSON('ex_items_v1', []);
-    if (!Array.isArray(items) || !items.length) return 0;
-    const today = today0();
-    let n = 0;
-    items.forEach(it => {
-      if (!it || it.done || !it.end) return;
-      const left = Math.round((parseD(it.end) - today) / 864e5);
-      if (left <= 7) n++;
-    });
-    return n;
-  }
-
+  // 到期管家角标已随模块退役移除；旧 ex_items_v1 的兼容读取保留在小组件聚合里
   // 家当管理：未删除 且 未处理 且 已过期或 7 天内到期 → 计 1（本地 + 镜像合并，同 id 本地优先）
   function belBadge() {
     const items = mergeSource('bl_items_v1', MIRROR_KEYS['bel.items']);
@@ -345,7 +332,7 @@
   }
 
   function refreshBadges() {
-    const map = { 'car-care': carCareBadge(), 'expiry-mgr': expiryBadge(), 'memo-todo': memoBadge(), 'belonging-mgr': belBadge() };
+    const map = { 'car-care': carCareBadge(), 'memo-todo': memoBadge(), 'belonging-mgr': belBadge() };
     Object.keys(map).forEach(id => {
       const el = $('badge-' + id);
       if (!el) return;
@@ -355,9 +342,9 @@
   }
 
   // ---------- 倒计时（到期提醒/纪念日/节日/生日） ----------
-  // 数据源：模块 localStorage（模块页打开过、可能含最新改动）+ 主页只读镜像分区
-  // （XJSync 从服务器拉取，未打开过模块的设备也有数据），按 id 去重、本地优先。
-  // 节日用 lunar.js（与时光日历同源）。只展示设置窗口内（默认近 3 个月，可在设置调整）。
+  // 聚合逻辑统一在 js/widget-data.js（XJWD.collectCountdown，主页渲染与桌面小组件共用同一份，
+  // 支持 30/90/…/0 天数档与「2月」档）。数据源：模块 localStorage + 主页只读镜像分区，
+  // 按 id 去重、本地优先。节日用 lunar.js（与时光日历同源）。
   const MIRROR_KEYS = {
     'exp.items': 'xj_mirror_ex',
     'bel.items': 'xj_mirror_bel',
@@ -390,105 +377,9 @@
     return Array.from(map.values());
   }
 
-  const FEST_WHITELIST = new Set(['元旦', '情人节', '元宵节', '妇女节', '植树节', '愚人节',
-    '清明', '清明节', '劳动节', '青年节', '母亲节', '儿童节', '父亲节', '端午节',
-    '建党节', '七夕节', '建军节', '教师节', '中秋节', '国庆节', '重阳节', '感恩节',
-    '平安夜', '圣诞节', '腊八节', '小年', '北方小年', '南方小年', '除夕', '春节']);
-
-  // 下一次周年日期：阳历 MM-DD（今年/明年），农历 {m,d} 经 lunar.js 换算
-  function nextAnniv(b, today) {
-    const y = today.getFullYear();
-    if (b.solar) {
-      const p = b.solar.split('-').map(Number);
-      let t = new Date(y, p[0] - 1, p[1]);
-      if (t < today) t = new Date(y + 1, p[0] - 1, p[1]);
-      return t;
-    }
-    if (b.lunar) {
-      for (const ly of [y, y + 1]) {
-        try {
-          const s = Lunar.fromYmd(ly, b.lunar.m, b.lunar.d).getSolar();
-          const t = new Date(s.getYear(), s.getMonth() - 1, s.getDay());
-          if (t >= today) return t;
-        } catch (e) { /* 该农历月无此日（如小月三十），跳过 */ }
-      }
-    }
-    return null;
-  }
-
   // 家当管理分类 key → 倒计时副标题（与 belonging-mgr 系统内置分类一致）
-  const BEL_KEY_NAMES = { cert: '证件', contract: '合同', invoice: '发票', ticket: '票据',
-    policy: '保单', account: '账号密码', medicine: '药品', car: '车辆资料',
-    house: '房产资料', pay: '银行卡/支付', other: '家当' };
-
-  function collectCountdown() {
-    const today = today0();
-    const win = XJ.getCdWindow() > 0 ? XJ.getCdWindow() : 9999; // 显示窗口（天），0 = 全部
-    const out = [];
-    const push = (days, icon, label, sub) => {
-      if (days === null || days === undefined || isNaN(days)) return;
-      out.push({ days: days, icon: icon, label: label, sub: sub || '' });
-    };
-
-    // 1) 家当管理 ← 未删除未处理条目（同源：本地 + 镜像合并；已迁移的旧到期条目 id 相同，
-    //    先收集家当 id 集，下方到期管家段落同 id 跳过，防迁移后双份展示）
-    const belSeen = new Set();
-    mergeSource('bl_items_v1', MIRROR_KEYS['bel.items']).forEach(it => {
-      if (!it || it.del || it.done || !it.end) return;
-      belSeen.add(it.id);
-      const left = Math.round((parseD(it.end) - today) / 864e5);
-      if (left > win) return;
-      push(left, '🗄️', it.name, BEL_KEY_NAMES[it.key] || it.cat || '');
-    });
-
-    // 1.5) 到期提醒 ← 到期管家未处理条目（含已过期，标红）；已被家当管理迁移的同 id 不重复展示
-    mergeSource('ex_items_v1', MIRROR_KEYS['ex.items']).forEach(it => {
-      if (!it || it.done || !it.end || belSeen.has(it.id)) return;
-      const left = Math.round((parseD(it.end) - today) / 864e5);
-      if (left > win) return;
-      push(left, '⏳', it.name, it.cat || '');
-    });
-
-    // 2) 纪念日 ← 时光日历
-    mergeSource('calendar-anniversary-v1', MIRROR_KEYS['cal.anniversary']).forEach(b => {
-      if (!b || !b.name) return;
-      const t = nextAnniv(b, today);
-      if (!t) return;
-      const daysA = Math.round((t - today) / 864e5);
-      if (daysA > win) return;
-      push(daysA, '❤️', b.name, '纪念日');
-    });
-
-    // 3) 生日 ← 时光日历
-    mergeSource('calendar-birthday-v1', MIRROR_KEYS['cal.birthday']).forEach(b => {
-      if (!b || !b.name) return;
-      const t = nextAnniv(b, today);
-      if (!t) return;
-      const daysB = Math.round((t - today) / 864e5);
-      if (daysB > win) return;
-      push(daysB, '🎂', b.name, '生日');
-    });
-
-    // 4) 节日 ← lunar.js 常用节日白名单，窗口内逐日扫描（节日每年循环，上限一年）
-    if (typeof Solar !== 'undefined') {
-      for (let i = 0; i <= Math.min(win, 370); i++) {
-        const d = new Date(today);
-        d.setDate(d.getDate() + i);
-        try {
-          const solar = Solar.fromYmd(d.getFullYear(), d.getMonth() + 1, d.getDate());
-          const lunar = solar.getLunar();
-          const names = solar.getFestivals().concat(lunar.getFestivals());
-          if (lunar.getJieQi() === '清明') names.push('清明');
-          for (const nm of names) {
-            if (FEST_WHITELIST.has(nm)) { push(i, '🎉', nm, '节日'); break; }
-          }
-        } catch (e) { /* 忽略单日计算异常 */ }
-      }
-    }
-
-    out.sort((a, b) => a.days - b.days);
-    return out; // 条数不设硬上限：窗口（设置里调）就是防拥挤的手段
-  }
+  // （FEST_WHITELIST / nextAnniv / BEL_KEY_NAMES / collectCountdown 已随小组件聚合
+  //   迁至 js/widget-data.js，主页只消费 XJWD.collectCountdown 的结果。）
 
   function daysText(days) {
     if (days < 0) return '过' + (-days) + '天';
@@ -500,7 +391,7 @@
   function renderCountdown() {
     const body = $('countdown-body');
     if (!body) return;
-    const items = collectCountdown();
+    const items = XJWD.collectCountdown(); // 与桌面小组件同一份聚合（含「2月」档）
     if (!items.length) {
       body.innerHTML = '<div class="cd-empty">暂无临近的日子</div>';
       return;
@@ -514,7 +405,7 @@
   }
 
   // ---------- 倒计时显示范围（卡片右上角 chips，与设置弹层共用 xj_cd_window） ----------
-  // 取值与设置弹层 sel-cdwindow 完全一致：30/90/180/365/0（0=全部）+ 自定义天数。
+  // 取值与设置弹层 sel-cdwindow 完全一致：30/90/180/365/0（0=全部）+ 自定义天数 + feb（今年2月，含闰年）。
   function initCdRange() {
     const box = $('cd-range');
     if (!box) return;
@@ -652,76 +543,11 @@
     });
   }
 
-  // ---------- 桌面小组件桥（Android WebView 注入 AndroidBridge.saveWidgetData） ----------
-  // JSON 契约：{ dateBig, week, lunar, wx:{icon,text,temp,city}|null, cds:[{label,sub,days}],
-  //   quad:[{name,n}x4], todos:[{text,q}]≤6, today:[{text}]≤4, ver }
-  // quad/todos 读备忘待办（象限概览与待办速览）；today 读时光日历今日未完成事项
-  // （含家当到期📌/食材临期🥬/复查🩺等桥接事项，天然与各模块数据同源）。
-  let lastWx = null;       // 最近一次天气结果（null = 无数据）
-  let widgetTimer = null;  // 防抖定时器
-
-  const QUAD_NAMES = ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要'];
-  function widgetMemoData() {
-    const quadCfg = readJSON('mt_quad_v1', {}) || {};
-    const quad = QUAD_NAMES.map((name, i) => {
-      const t = quadCfg['q' + i];
-      return { name: (t && t.name) || name, n: 0 };
-    });
-    const todos = [];
-    memoLists().forEach(l => {
-      if (!l || !Array.isArray(l.items)) return;
-      l.items.forEach(it => {
-        if (!it || it.done) return;
-        const q = Math.min(3, Math.max(0, parseInt(it.q, 10) || 0));
-        quad[q].n++;
-        if (todos.length < 6) todos.push({ text: it.text, q });
-      });
-    });
-    return { quad, todos };
-  }
-  function widgetTodayCal() {
-    const out = [];
-    const notes = readJSON('calendar-notes-v1', {}) || {};
-    const t = new Date();
-    const ds = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
-    const list = Array.isArray(notes[ds]) ? notes[ds] : [];
-    list.forEach(e => {
-      if (!e || e.done || !e.text) return;
-      if (out.length < 4) out.push({ text: e.text });
-    });
-    return out;
-  }
-
-  function buildWidgetPayload() {
-    const now = new Date();
-    const memo = widgetMemoData();
-    return {
-      dateBig: now.getMonth() + 1 + '月' + now.getDate() + '日', // 与 renderDate 同源
-      week: WEEK[now.getDay()],
-      lunar: lunarLine(now.getFullYear(), now.getMonth() + 1, now.getDate()), // 与 renderDate 同一 lunarLine 输出
-      wx: lastWx ? { icon: lastWx.icon, text: lastWx.text, temp: lastWx.temp, city: lastWx.city } : null,
-      cds: collectCountdown().slice(0, 5).map(it => ({ label: it.label, sub: it.sub, days: it.days })),
-      quad: memo.quad,
-      todos: memo.todos,
-      today: widgetTodayCal(),
-      ver: XJ.VERSION
-    };
-  }
-
-  // 200ms 防抖：refreshAll 与天气回调常同帧触发，合并为一次桥调用
-  function pushWidgetData() {
-    if (widgetTimer) return;
-    widgetTimer = setTimeout(() => {
-      widgetTimer = null;
-      try {
-        if (window.AndroidBridge && AndroidBridge.saveWidgetData) {
-          AndroidBridge.saveWidgetData(JSON.stringify(buildWidgetPayload()));
-        }
-      } catch (e) { /* 无原生桥或序列化失败时静默 */ }
-    }, 200);
-  }
-
-  window.XJWidget = { push: pushWidgetData };
+  // ---------- 桌面小组件桥 ----------
+  // payload 组装与推送统一在 js/widget-data.js（XJWD.build / XJWidget.push，200ms 防抖），
+  // 主页与模块页共用同一份数据源与契约：{ dateBig, week, lunar, wx, pushTs, cds, quad,
+  //   todos, today, dueToday, dueSoon, belDue, belQuick, roles, ver }。
+  let lastWx = null;       // 最近一次天气结果（UI 展示用；同时写 xj_last_wx 缓存供小组件）
 
   // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低），末尾顺带推送小组件
   function refreshAll() { refreshBadges(); renderCountdown(); renderRecipe(); XJWidget.push(); }

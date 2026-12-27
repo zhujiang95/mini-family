@@ -24,8 +24,10 @@ if (Test-Path $AssetsDir) { Remove-Item $AssetsDir -Recurse -Force }
 Copy-Item (Join-Path $Root 'assets') $AssetsDir -Recurse -Force
 
 # 2. Sync module sources from sibling projects (single source of truth)
-foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
-                 'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
+# 到期管家 expiry-mgr / 账号管家 account-vault 已于 2.0.0 合并进 belonging-mgr 并退役：
+# 不再打包；其历史 JSON（ex_items_v1 / av_vault_v1）由 belonging-mgr 迁移 + 主页兼容读取兜底。
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'memo-todo',
+                 'family-recipe', 'weather-pro', 'family-finance',
                  'growth-tracker', 'travel-plan', 'photo-book', 'belonging-mgr',
                  'health-center', 'contacts')) {
   $src = Join-Path $WsRoot $m
