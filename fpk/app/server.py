@@ -792,11 +792,12 @@ DATA_FILE = os.path.join(DATA_SUB, 'data.json')
 
 
 def reorganize_data_dirs():
-    # v2.1.9 目录规范化：把历史版本散在数据目录根的文件/目录归位到 data/ ota/ logs/
+    # v2.1.10 目录规范化：把历史版本散在数据目录根的文件/目录归位到 data/ ota/ logs/
     # （幂等；旧位置存在且新位置不存在才搬。「应用文件」区根下从此只剩分类目录，
-    # 便于用户整目录备份：data.json→data/，OTA 全套→ota/，app.log/app.pid→logs/）
+    # 便于用户整目录备份：业务数据+快照→data/，OTA 全套→ota/，运行日志/PID→logs/）
     pairs = [
         (os.path.join(DATA_ROOT, 'data.json'), DATA_FILE),
+        (os.path.join(DATA_ROOT, 'databak'), os.path.join(DATA_SUB, 'bak')),
         (os.path.join(DATA_ROOT, 'ota_cfg.json'), os.path.join(OTA_DIR, 'ota_cfg.json')),
         (os.path.join(DATA_ROOT, 'ota_cache.json'), os.path.join(OTA_DIR, 'ota_cache.json')),
         (os.path.join(DATA_ROOT, 'ota_state.json'), os.path.join(OTA_DIR, 'ota_state.json')),
@@ -804,6 +805,8 @@ def reorganize_data_dirs():
         (os.path.join(DATA_ROOT, 'ota_download.zip'), os.path.join(OTA_DIR, 'ota_download.zip')),
         (os.path.join(DATA_ROOT, 'www_bak'), os.path.join(OTA_DIR, 'www_bak')),
         (os.path.join(DATA_ROOT, 'ota_stage'), os.path.join(OTA_DIR, 'ota_stage')),
+        (os.path.join(DATA_ROOT, 'app.log'), os.path.join(LOG_DIR, 'app.log')),
+        (os.path.join(DATA_ROOT, 'app.pid'), os.path.join(LOG_DIR, 'app.pid')),
     ]
     for old, new in pairs:
         try:
@@ -1013,7 +1016,7 @@ def save_state(state):
 
 
 SNAPSHOT_KEEP = 3              # 数据快照保留份数：只留最近 3 次
-DATABAK_DIR = os.path.join(DATA_ROOT, 'databak')  # 快照统一放数据目录下 databak/ 子目录
+DATABAK_DIR = os.path.join(DATA_SUB, 'bak')  # 数据快照统一放 data/bak/（与业务数据同区）
 
 
 def _prune_baks():
@@ -1059,13 +1062,13 @@ def migrate_legacy_baks():
                 pass
         if moved:
             _prune_baks()
-            print('legacy data backups moved to databak/: %d' % moved, flush=True)
+            print('legacy data backups moved to data/bak/: %d' % moved, flush=True)
     except OSError:
         pass
 
 
 def snapshot_before_import(state):
-    """写入分区前快照当前数据 → <DATA_ROOT>/databak/data.json.bak-<时间>，保留最近 SNAPSHOT_KEEP 份。
+    """写入分区前快照当前数据 → <DATA_ROOT>/data/bak/data.json.bak-<时间>，保留最近 SNAPSHOT_KEEP 份。
     任何分区写入（含设备端同步推送）都会先留底，误导入可从这里整包恢复。"""
     try:
         if not (state.get('sections') or {}):
@@ -1078,7 +1081,7 @@ def snapshot_before_import(state):
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(state, f, ensure_ascii=False)
         _prune_baks()
-        return 'databak/' + name
+        return 'data/bak/' + name
     except OSError:
         return None
 
@@ -1385,7 +1388,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.9', 'req_path': self.path,
+                'version': '2.1.10', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -1604,7 +1607,7 @@ if __name__ == '__main__':
         sys.exit(0)
     reorganize_data_dirs()  # v2.1.9 目录规范化：旧散落文件归位 data/ ota/ logs/（幂等）
     migrate_legacy_data()
-    migrate_legacy_baks()  # 旧散落数据快照归位 databak/（幂等）
+    migrate_legacy_baks()  # 旧散落数据快照归位 data/bak/（幂等）
     seed_ota_cfg()
     ota_recover_www()  # 断电兜底：www 缺失时从 www_bak 回滚
     _copied, _removed = sync_installers()
