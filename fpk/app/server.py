@@ -601,19 +601,43 @@ def migrate_legacy_data():
 
 def seed_ota_cfg():
     # 随包预置默认 OTA 源（fpk/app/ota_cfg.default.json，build-fpk.ps1 生成）：
-    # 数据目录还没有 ota_cfg.json 时拷入默认；已有配置（含网页端改过的）一律不覆盖
+    # 1) 数据目录还没有 ota_cfg.json → 拷入默认；
+    # 2) 已有配置但 proxy 键缺失或为空（2.1.0 之前的旧配置）→ 只补 proxy 默认镜像，
+    #    其余字段一律不动（网页端改过的 repo/channel 保留）。proxy 明确配置过的视为
+    #    用户意愿，不改。生效无需重启：每次检查/更新都重新读 ota_cfg.json。
     dst = os.path.join(DATA_ROOT, 'ota_cfg.json')
-    if os.path.exists(dst):
-        return
+    default = {'repo': 'zhujiang95/mini-family', 'proxy': 'https://ghfast.top/', 'channel': 'stable'}
     src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota_cfg.default.json')
-    if not os.path.exists(src):
+    if os.path.exists(src):
+        try:
+            with open(src, encoding='utf-8') as f:
+                default.update(json.load(f))
+        except Exception:
+            pass
+    if not os.path.exists(dst):
+        try:
+            shutil.copyfile(src, dst)
+            print('ota config seeded: %s' % default.get('repo', ''), flush=True)
+        except OSError as e:
+            print('ota config seed failed: %s' % e, flush=True)
         return
+    # 旧配置自愈：缺 proxy 或 proxy 为空 → 补默认镜像
     try:
-        shutil.copyfile(src, dst)
-        with open(src, encoding='utf-8') as f:
-            print('ota config seeded: %s' % json.load(f).get('repo', ''), flush=True)
+        with open(dst, encoding='utf-8') as f:
+            cur = json.load(f)
+    except Exception:
+        return  # 文件损坏/非 JSON：不碰，避免覆盖用户手改
+    if not isinstance(cur, dict) or cur.get('proxy'):
+        return
+    cur['proxy'] = default.get('proxy', 'https://ghfast.top/')
+    tmp = dst + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(cur, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, dst)
+        print('ota config proxy filled: %s' % cur['proxy'], flush=True)
     except OSError as e:
-        print('ota config seed failed: %s' % e, flush=True)
+        print('ota config proxy fill failed: %s' % e, flush=True)
 
 
 def sync_installers():
@@ -740,26 +764,73 @@ def save_state(state):
     os.replace(tmp, DATA_FILE)  # 原子替换，避免写一半被读到
 
 
-SNAPSHOT_KEEP = 5  # 导入快照保留份数
+SNAPSHOT_KEEP = 3              # 数据快照保留份数：只留最近 3 次
+DATABAK_DIR = os.path.join(DATA_ROOT, 'databak')  # 快照统一放数据目录下 databak/ 子目录
+
+
+def _prune_baks():
+    # databak/ 里只保留最近 SNAPSHOT_KEEP 份快照，多余的最旧先删
+    try:
+        baks = sorted(f for f in os.listdir(DATABAK_DIR) if f.startswith('data.json.bak-'))
+        for old in baks[:-SNAPSHOT_KEEP]:
+            try:
+                os.remove(os.path.join(DATABAK_DIR, old))
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _bak_list():
+    # databak/ 快照清单（新→旧）：/api/debug 展示用
+    try:
+        out = []
+        for n in sorted((f for f in os.listdir(DATABAK_DIR) if f.startswith('data.json.bak-')),
+                        reverse=True):
+            p = os.path.join(DATABAK_DIR, n)
+            out.append({'name': n, 'size': os.path.getsize(p)})
+        return out
+    except OSError:
+        return []
+
+
+def migrate_legacy_baks():
+    # 旧版快照散在数据目录根（data.json.bak-*）：启动时一次性挪进 databak/ 并按份数裁剪
+    try:
+        legacy = sorted(f for f in os.listdir(DATA_ROOT) if f.startswith('data.json.bak-'))
+        if not legacy:
+            return
+        if not _ensure_dir(DATABAK_DIR):
+            return
+        moved = 0
+        for n in legacy:
+            try:
+                os.replace(os.path.join(DATA_ROOT, n), os.path.join(DATABAK_DIR, n))
+                moved += 1
+            except OSError:
+                pass
+        if moved:
+            _prune_baks()
+            print('legacy data backups moved to databak/: %d' % moved, flush=True)
+    except OSError:
+        pass
 
 
 def snapshot_before_import(state):
-    """写入分区前快照当前数据 → var/data.json.bak-<时间>，保留最近 SNAPSHOT_KEEP 份。
+    """写入分区前快照当前数据 → <DATA_ROOT>/databak/data.json.bak-<时间>，保留最近 SNAPSHOT_KEEP 份。
     任何分区写入（含设备端同步推送）都会先留底，误导入可从这里整包恢复。"""
     try:
         if not (state.get('sections') or {}):
             return None
-        name = 'data.json.bak-' + time.strftime('%Y%m%d-%H%M%S')
-        path = os.path.join(DATA_ROOT, name)
+        if not _ensure_dir(DATABAK_DIR):
+            return None
+        # 文件名带毫秒：同一秒内连续推送也各成一份，不互相覆盖
+        name = 'data.json.bak-' + time.strftime('%Y%m%d-%H%M%S') + '-%03d' % (int(time.time() * 1000) % 1000)
+        path = os.path.join(DATABAK_DIR, name)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(state, f, ensure_ascii=False)
-        baks = sorted(f for f in os.listdir(DATA_ROOT) if f.startswith('data.json.bak-'))
-        for old in baks[:-SNAPSHOT_KEEP]:
-            try:
-                os.remove(os.path.join(DATA_ROOT, old))
-            except OSError:
-                pass
-        return name
+        _prune_baks()
+        return 'databak/' + name
     except OSError:
         return None
 
@@ -1076,6 +1147,8 @@ class Handler(SimpleHTTPRequestHandler):
                 'data_size': os.path.getsize(DATA_FILE) if os.path.exists(DATA_FILE) else 0,
                 'installers_dir': os.path.join(DATA_ROOT, 'installers'),
                 'installers': _installers,
+                'databak_dir': DATABAK_DIR,
+                'databak': _bak_list(),
                 'migrate_sources': [s for s in MIGRATE_FILES if os.path.exists(s) and os.path.abspath(s) != os.path.abspath(DATA_FILE)],
                 'sections': len(secs),
                 'pic': pic_stats(),
@@ -1277,6 +1350,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     migrate_legacy_data()
+    migrate_legacy_baks()  # 旧散落数据快照归位 databak/（幂等）
     seed_ota_cfg()
     ota_recover_www()  # 断电兜底：www 缺失时从 www_bak 回滚
     _copied, _removed = sync_installers()
