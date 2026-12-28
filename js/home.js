@@ -724,7 +724,7 @@
         otaStatus('已取消更新。' + (j.msg || ''));
         $('btn-ota-apply').disabled = false;
       } else if (stage) {
-        const name = { download: '下载中', verify: '校验中', extract: '解压中', swap: '替换文件', starting: '准备中' }[stage] || stage;
+        const name = { download: '下载中', verify: '校验中', extract: '解压中', swap: '替换文件', server: '更新服务端', starting: '准备中' }[stage] || stage;
         let extra = '';
         if (j.bytes && j.bytes.total) extra = ' ' + fmtBytes(j.bytes.done) + '/' + fmtBytes(j.bytes.total) +
           (j.resume ? '·续传' : '') + (j.attempt > 1 ? '·第' + j.attempt + '次' : '');
