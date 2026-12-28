@@ -55,7 +55,7 @@ Write-Host "Web assets synced to fpk/app/www (host + modules)"
 
 # www/version.txt：NAS 端本机版本标识（server.py local_web_version() 读它做 OTA 对比；
 # 不写则显示 unknown，永远提示更新甚至被 GitHub 上的旧版降级）
-$FpkVer = ((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -match '^version=(.+?)\s*$' }) -replace '^version=', '')[0].Trim()
+$FpkVer = @((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -match '^version=(.+?)\s*$' }) -replace '^version=', '')[0].Trim()
 [System.IO.File]::WriteAllText((Join-Path $Www 'version.txt'), ($FpkVer + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "www version stamped: $FpkVer"
 
