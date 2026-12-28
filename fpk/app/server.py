@@ -166,7 +166,8 @@ def ota_cfg():
            'dlTimeout': 60,  # 下载/校验单请求超时（秒）
            'retries': 3}     # 下载网络错误重试次数（断点续传）
     try:
-        with open(os.path.join(DATA_ROOT, 'ota_cfg.json'), encoding='utf-8') as f:
+        # utf-8-sig：兼容用户用记事本手改后留下的 BOM 头
+        with open(os.path.join(DATA_ROOT, 'ota_cfg.json'), encoding='utf-8-sig') as f:
             c = json.load(f)
         for k in ('repo', 'proxy', 'channel'):
             if isinstance(c.get(k), str) and c[k]:
@@ -227,6 +228,54 @@ def gh_url(cfg, url):
     return url
 
 
+DEFAULT_MIRROR = 'https://ghfast.top/'  # 内置兜底镜像（与 ota_cfg.default.json 一致）
+
+
+def _gh_candidates(cfg, url):
+    """一个资源的多源候选列表（有序去重）：已配 proxy → 内置镜像 → 直连。
+    url 若已带 proxy 前缀（镜像模式产物）则不再重复拼接。返回 [(源标签, 完整url)]。
+    非 https 资源（本地 http/file 测试地址等）不做镜像改写，原样单候选。"""
+    if not url.startswith('https://'):
+        return [('direct', url)]
+    raw = url
+    for pre in (cfg.get('proxy') or '', DEFAULT_MIRROR):
+        # 镜像模式的 URL 已带前缀：剥掉还原成 github 原始地址再组候选，避免双重前缀
+        if pre and raw.startswith(pre):
+            raw = raw[len(pre):]
+            break
+    seq = []
+    if cfg.get('proxy'):
+        seq.append(gh_url(cfg, raw))
+    seq.append(DEFAULT_MIRROR + raw)
+    seq.append(raw)
+    out = []
+    for u in seq:
+        if u.startswith('https://') and all(u != x[1] for x in out):
+            out.append((u.split('/', 3)[2], u))
+    return out or [('direct', url)]
+
+
+def _ota_fetch_json_any(cfg, url, what):
+    """按多源候选依次抓取 JSON，全部失败抛出带尝试轨迹的 OTAError（code=manifest_*）。"""
+    errs, kinds, https, labels = [], [], [], []
+    for label, u in _gh_candidates(cfg, url):
+        try:
+            j = _ota_fetch_json(u)
+            if labels:
+                ota_log('manifest: ok via %s (tried %s)' % (label, ' -> '.join(labels)))
+            return j
+        except Exception as e:
+            kind, msg, http = _net_reason(e)
+            labels.append(label)
+            errs.append('%s:%s' % (label, msg))
+            kinds.append(kind)
+            https.append(http)
+            ota_log('manifest: via %s fail code=%s %s' % (label, kind, msg))
+    last = len(labels) - 1
+    raise OTAError('%s获取失败：%s（已依次尝试 %s）' % (what, '；'.join(errs), ' → '.join(labels)),
+                   'manifest_' + (kinds[last] or 'net'), https[last])
+
+
 def _ota_fetch_json(url, timeout=15):
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA_OTA), timeout=timeout) as r:
         return json.loads(r.read().decode('utf-8'))
@@ -241,11 +290,13 @@ def ota_check():
     except Exception as e:
         kind, msg, http = _net_reason(e)
         ota_log('check: api fail code=%s %s' % (kind, msg))
-        # GitHub API 不通且配了镜像：改走镜像固定地址 releases/latest/download/（免 api.github.com）
-        if cfg.get('proxy') and not kind.startswith('http'):
+        # GitHub API 不通 → 改走镜像固定地址 releases/latest/download/（免 api.github.com）；
+        # 未配 proxy 时也用内置兜底镜像（国内 NAS 直连 GitHub 大概率不通）
+        if not kind.startswith('http'):
+            mirror_pre = cfg.get('proxy') or DEFAULT_MIRROR
             try:
                 base = 'https://github.com/%s/releases/latest/download/' % cfg['repo']
-                murl = gh_url(cfg, base + 'version.json')
+                murl = mirror_pre + base + 'version.json'
                 manifest = _ota_fetch_json(murl)
                 rel = {'tag_name': str(manifest.get('version') or 'latest'),
                        'body': str(manifest.get('notes') or ''),
@@ -254,14 +305,15 @@ def ota_check():
                            {'name': 'version.json', 'browser_download_url': murl,
                             'size': 0, 'digest': str(manifest.get('sha256') or '')},
                            {'name': 'web-dist.zip',
-                            'browser_download_url': gh_url(cfg, base + 'web-dist.zip'),
+                            'browser_download_url': mirror_pre + base + 'web-dist.zip',
                             'size': int(manifest.get('size') or 0),
                             'digest': str(manifest.get('zipSha256') or '')}]}
                 mirror_mode = True
-                ota_log('check: mirror fallback ok via %s' % cfg['proxy'])
+                ota_log('check: mirror fallback ok via %s' % mirror_pre)
             except Exception as e2:
                 kind2, msg2, http2 = _net_reason(e2)
-                raise OTAError('GitHub 不可达：API %s；镜像 %s' % (msg, msg2),
+                raise OTAError('GitHub 不可达：API %s；镜像(%s) %s'
+                               % (msg, mirror_pre.split('/', 3)[2], msg2),
                                kind2 or kind, http2 or http, {'via': 'api+mirror'})
         else:
             raise OTAError(msg, kind, http, {'via': 'api'})
@@ -273,11 +325,7 @@ def ota_check():
     for a in rel.get('assets') or []:
         name = a.get('name') or ''
         if name == 'version.json' and manifest is None:
-            try:
-                manifest = _ota_fetch_json(gh_url(cfg, a['browser_download_url']))
-            except Exception as e:
-                kind, msg, http = _net_reason(e)
-                raise OTAError('版本信息 version.json 获取失败：%s' % msg, 'manifest_' + kind, http)
+            manifest = _ota_fetch_json_any(cfg, a['browser_download_url'], '版本信息 version.json')
         if name == 'web-dist.zip' and asset is None:
             asset = {'name': name, 'size': int(a.get('size') or 0),
                      'url': a['browser_download_url'],
@@ -322,78 +370,99 @@ def _ota_download(cfg, asset, cancel):
     url = asset.get('url')
     if not url:
         raise OTAError('没有可下载的更新地址，请先「检查更新」', 'no_url')
-    url = gh_url(cfg, url)  # API 直连模式下套镜像前缀；镜像模式 URL 已带前缀，不会重复
     total_hint = int(asset.get('size') or 0)
     timeout = int(cfg.get('dlTimeout') or 60)
     retries = max(1, int(cfg.get('retries') or 3))
     dst = os.path.join(DATA_ROOT, 'ota_download.zip')
-    for attempt in range(1, retries + 1):
-        done = os.path.getsize(dst) if os.path.isfile(dst) else 0
-        if total_hint and done > total_hint:
-            done = 0
+
+    def _dl_one(url):
+        """单一源下载（Range 断点续传 + 网络错误指数退避重试）；失败抛 OTAError(code=download_*)."""
+        for attempt in range(1, retries + 1):
+            done = os.path.getsize(dst) if os.path.isfile(dst) else 0
+            if total_hint and done > total_hint:
+                done = 0
+                try:
+                    os.remove(dst)
+                except OSError:
+                    pass
+            if total_hint and done == total_hint:
+                return  # 断点文件已完整（上次校验失败留下），直接进校验，避免 Range 越界 416
+            if not done:
+                need = int((total_hint or 100 * 1024 * 1024) * 1.2) + 32 * 1024 * 1024
+                _ota_check_disk(need, '下载更新包')
+
+            def prog(msg=None, done=done, total=0, attempt=attempt, resume=False):
+                st = {'stage': 'download', 'attempt': attempt, 'resume': resume,
+                      'bytes': {'done': int(done), 'total': int(total or 0)},
+                      'msg': msg or ('下载更新包 %s/%s' % (_fmt_b(done), _fmt_b(total) if total else '?'))}
+                if total:
+                    st['pct'] = min(99, done * 100 // total)
+                ota_state(st)
+
+            headers = dict(UA_OTA)
+            if done:
+                headers['Range'] = 'bytes=%d-' % done
             try:
-                os.remove(dst)
-            except OSError:
-                pass
-        if total_hint and done == total_hint:
-            return  # 断点文件已完整（上次校验失败留下），直接进校验，避免 Range 越界 416
-        if not done:
-            need = int((total_hint or 100 * 1024 * 1024) * 1.2) + 32 * 1024 * 1024
-            _ota_check_disk(need, '下载更新包')
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    resume = r.status == 206 and done > 0
+                    if r.status == 200:
+                        done = 0  # 服务器不支持续传 → 从头下
+                    cl = r.headers.get('Content-Length')
+                    total = (int(cl) + done) if cl else (total_hint or 0)
+                    prog('下载更新包%s %s/%s' % ('·续传' if resume else '',
+                                                _fmt_b(done), _fmt_b(total) if total else '?'),
+                         done, total, attempt, resume)
+                    ota_log('download: attempt=%d status=%s from_byte=%d total=%s'
+                            % (attempt, r.status, done, total or '?'))
+                    with open(dst, 'ab' if resume else 'wb') as f:
+                        while True:
+                            if cancel.is_set():
+                                raise OTACancel()
+                            chunk = r.read(65536)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            done += len(chunk)
+                            if total:
+                                prog(done=done, total=total, attempt=attempt, resume=resume)
+                    if total and done < total:
+                        raise OTAError('下载中断：连接提前断开（已下 %s/%s）'
+                                       % (_fmt_b(done), _fmt_b(total)), 'download_short',
+                                       extra={'bytesDone': done, 'bytesTotal': total})
+                    return
+            except (OTACancel, OTAError):
+                raise
+            except Exception as e:
+                kind, msg, http = _net_reason(e)
+                ota_log('download: attempt=%d fail code=%s %s' % (attempt, kind, msg))
+                if cancel.is_set():
+                    raise OTACancel()
+                if attempt >= retries or kind.startswith('http'):
+                    raise OTAError('下载失败（第 %d/%d 次尝试，已下 %s）：%s'
+                                   % (attempt, retries, _fmt_b(done), msg),
+                                   'download_' + kind, http,
+                                   {'bytesDone': done, 'retries': retries})
+                time.sleep(min(30, 2 ** attempt))  # 退避后重试，靠 Range 续传
 
-        def prog(msg=None, done=done, total=0, attempt=attempt, resume=False):
-            st = {'stage': 'download', 'attempt': attempt, 'resume': resume,
-                  'bytes': {'done': int(done), 'total': int(total or 0)},
-                  'msg': msg or ('下载更新包 %s/%s' % (_fmt_b(done), _fmt_b(total) if total else '?'))}
-            if total:
-                st['pct'] = min(99, done * 100 // total)
-            ota_state(st)
-
-        headers = dict(UA_OTA)
-        if done:
-            headers['Range'] = 'bytes=%d-' % done
+    # 多源依次尝试：已配镜像 → 内置镜像 → 直连。内容同一份文件，断点跨源续传，
+    # 最终以 sha256 校验兜底；全部源失败才报错并附尝试轨迹
+    tried, last = [], None
+    for clabel, curl in _gh_candidates(cfg, url):
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                resume = r.status == 206 and done > 0
-                if r.status == 200:
-                    done = 0  # 服务器不支持续传 → 从头下
-                cl = r.headers.get('Content-Length')
-                total = (int(cl) + done) if cl else (total_hint or 0)
-                prog('下载更新包%s %s/%s' % ('·续传' if resume else '',
-                                            _fmt_b(done), _fmt_b(total) if total else '?'),
-                     done, total, attempt, resume)
-                ota_log('download: attempt=%d status=%s from_byte=%d total=%s'
-                        % (attempt, r.status, done, total or '?'))
-                with open(dst, 'ab' if resume else 'wb') as f:
-                    while True:
-                        if cancel.is_set():
-                            raise OTACancel()
-                        chunk = r.read(65536)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        done += len(chunk)
-                        if total:
-                            prog(done=done, total=total, attempt=attempt, resume=resume)
-                if total and done < total:
-                    raise OTAError('下载中断：连接提前断开（已下 %s/%s）'
-                                   % (_fmt_b(done), _fmt_b(total)), 'download_short',
-                                   extra={'bytesDone': done, 'bytesTotal': total})
-                return
-        except (OTACancel, OTAError):
+            _dl_one(curl)
+            if tried:
+                ota_log('download: ok via %s (after %s)' % (clabel, ' -> '.join(tried)))
+            return
+        except OTACancel:
             raise
-        except Exception as e:
-            kind, msg, http = _net_reason(e)
-            ota_log('download: attempt=%d fail code=%s %s' % (attempt, kind, msg))
-            if cancel.is_set():
-                raise OTACancel()
-            if attempt >= retries or kind.startswith('http'):
-                raise OTAError('下载失败（第 %d/%d 次尝试，已下 %s）：%s'
-                               % (attempt, retries, _fmt_b(done), msg),
-                               'download_' + kind, http,
-                               {'bytesDone': done, 'retries': retries})
-            time.sleep(min(30, 2 ** attempt))  # 退避后重试，靠 Range 续传
+        except OTAError as e:
+            last = e
+            tried.append(clabel)
+            ota_log('download: via %s fail code=%s %s' % (clabel, e.code, str(e)[:100]))
+    raise OTAError('下载失败（已依次尝试 %s）：%s' % (' → '.join(tried) or '?', last),
+                   last.code if last else 'download_net',
+                   extra={'retries': retries})
 
 
 def ota_apply_async():
@@ -623,10 +692,18 @@ def seed_ota_cfg():
         return
     # 旧配置自愈：缺 proxy 或 proxy 为空 → 补默认镜像
     try:
-        with open(dst, encoding='utf-8') as f:
+        with open(dst, encoding='utf-8-sig') as f:
             cur = json.load(f)
-    except Exception:
-        return  # 文件损坏/非 JSON：不碰，避免覆盖用户手改
+    except Exception as e:
+        # 文件损坏（非 JSON/BOM/截断）：备份为 .bad-<时间> 后重置为默认，保证 OTA 可用
+        bad = dst + '.bad-' + time.strftime('%Y%m%d-%H%M%S')
+        try:
+            os.replace(dst, bad)
+            shutil.copyfile(src, dst)
+            print('ota config broken (%s), reset to default: %s' % (e, bad), flush=True)
+        except OSError as e2:
+            print('ota config reset failed: %s' % e2, flush=True)
+        return
     if not isinstance(cur, dict) or cur.get('proxy'):
         return
     cur['proxy'] = default.get('proxy', 'https://ghfast.top/')
@@ -1137,7 +1214,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '1.3.1', 'req_path': self.path,
+                'version': '2.1.2', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
