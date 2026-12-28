@@ -375,6 +375,15 @@ def _ota_check_disk(need, where):
                        extra={'freeBytes': int(free), 'needBytes': int(need)})
 
 
+def _sha256_file(path):
+    # 大文件分块求 SHA256（下载自校验 / 解压前校验共用）
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for blk in iter(lambda: f.read(1 << 20), b''):
+            h.update(blk)
+    return h.hexdigest()
+
+
 def _ota_download(cfg, asset, cancel):
     # 断点续传（Range）+ 网络错误指数退避重试 → ota_download.zip
     # 失败抛 OTAError（code=download_*），用户取消抛 OTACancel
@@ -419,22 +428,46 @@ def _ota_download(cfg, asset, cancel):
                     resume = r.status == 206 and done > 0
                     if r.status == 200:
                         done = 0  # 服务器不支持续传 → 从头下
+                    else:
+                        # 206 核对 Content-Range：起始必须等于断点、远端总长必须与清单一致，
+                        # 防镜像/代理返回错位字节或旧版本内容混入续传流（2026-12-28 NAS 实测坏包）
+                        m = re.match(r'bytes\s+(\d+)-(\d+)/(\d+)',
+                                     r.headers.get('Content-Range') or '')
+                        if m:
+                            start, rtot = int(m.group(1)), int(m.group(3))
+                            if start != done or (total_hint and rtot != total_hint):
+                                ota_log('download: attempt=%d range mismatch start=%s expect=%d rtot=%s hint=%s → restart'
+                                        % (attempt, start, done, rtot, total_hint))
+                                done = 0
+                                resume = False
                     cl = r.headers.get('Content-Length')
-                    total = (int(cl) + done) if cl else (total_hint or 0)
+                    if cl:
+                        total = (int(cl) + done) if resume else int(cl)
+                    else:
+                        total = total_hint or 0
+                    if total_hint and total and total != total_hint:
+                        # 远端文件总长与清单不符 = 内容不是这个版本的包（旧缓存），整包报废换源
+                        raise OTAError('源文件大小 %s 与清单 %s 不符（旧版本缓存？）'
+                                       % (_fmt_b(total), _fmt_b(total_hint)), 'download_size')
                     prog('下载更新包%s %s/%s' % ('·续传' if resume else '',
                                                 _fmt_b(done), _fmt_b(total) if total else '?'),
                          done, total, attempt, resume)
                     ota_log('download: attempt=%d status=%s from_byte=%d total=%s'
                             % (attempt, r.status, done, total or '?'))
+                    remaining = int(cl) if cl else None  # 按 Content-Length 精确读，读满即停
                     with open(dst, 'ab' if resume else 'wb') as f:
                         while True:
                             if cancel.is_set():
                                 raise OTACancel()
-                            chunk = r.read(65536)
+                            chunk = r.read(65536 if remaining is None else min(65536, remaining))
                             if not chunk:
                                 break
                             f.write(chunk)
                             done += len(chunk)
+                            if remaining is not None:
+                                remaining -= len(chunk)
+                                if remaining <= 0:
+                                    break  # 该连接承诺的字节已读完，后续乱流不进文件
                             if total:
                                 prog(done=done, total=total, attempt=attempt, resume=resume)
                     if total and done < total:
@@ -456,12 +489,24 @@ def _ota_download(cfg, asset, cancel):
                                    {'bytesDone': done, 'retries': retries})
                 time.sleep(min(30, 2 ** attempt))  # 退避后重试，靠 Range 续传
 
-    # 多源依次尝试：已配镜像 → 内置镜像 → 直连。内容同一份文件，断点跨源续传，
-    # 最终以 sha256 校验兜底；全部源失败才报错并附尝试轨迹
+    # 多源依次尝试：已配镜像 → 内置镜像 → 直连。内容同一份文件，断点跨源续传；
+    # 每个源下完立即就地 sha256 自校验——镜像代理错乱吐坏流时删缓存换源整包重下，
+    # 坏包绝不进解压阶段；全部源失败才报错并附尝试轨迹
+    want = str(asset.get('sha256') or '').split(':')[-1].lower()
     tried, last = [], None
     for clabel, curl in _gh_candidates(cfg, url):
         try:
             _dl_one(curl)
+            if want:
+                got = _sha256_file(dst)
+                if got != want:
+                    ota_log('download: sha mismatch via %s got=%s expect=%s → drop cache & retry next source'
+                            % (clabel, got[:12], want[:12]))
+                    try:
+                        os.remove(dst)
+                    except OSError:
+                        pass
+                    raise OTAError('下载内容校验失败（源 %s），已清除坏缓存' % clabel, 'download_sha')
             if tried:
                 ota_log('download: ok via %s (after %s)' % (clabel, ' -> '.join(tried)))
             return
@@ -471,6 +516,9 @@ def _ota_download(cfg, asset, cancel):
             last = e
             tried.append(clabel)
             ota_log('download: via %s fail code=%s %s' % (clabel, e.code, str(e)[:100]))
+    if last and last.code == 'download_sha':
+        raise OTAError('所有下载源的包内容校验均失败（网络链路字节错乱），请稍后重试',
+                       'download_sha', extra={'tried': tried})
     raise OTAError('下载失败（已依次尝试 %s）：%s' % (' → '.join(tried) or '?', last),
                    last.code if last else 'download_net',
                    extra={'retries': retries})
@@ -583,14 +631,15 @@ def _ota_work():
         size = os.path.getsize(dst)
         sha = (asset.get('sha256') or '').split(':')[-1]
         if sha:
-            h = hashlib.sha256()
-            with open(dst, 'rb') as f:
-                for blk in iter(lambda: f.read(1 << 20), b''):
-                    h.update(blk)
-            if h.hexdigest() != sha:
-                raise OTAError('SHA256 校验失败，更新包不完整（文件 %s，期望 %s…，实际 %s…），请重试'
-                               % (_fmt_b(size), sha[:12], h.hexdigest()[:12]), 'verify_failed',
-                               extra={'fileSize': size, 'shaExpect': sha, 'shaActual': h.hexdigest()})
+            got = _sha256_file(dst)
+            if got != sha:
+                try:
+                    os.remove(dst)  # 坏缓存必删：否则下次 apply 见「文件已完整」直接再校验再失败（死循环）
+                except OSError:
+                    pass
+                raise OTAError('SHA256 校验失败，坏缓存已清除（文件 %s，期望 %s…，实际 %s…），请重试下载'
+                               % (_fmt_b(size), sha[:12], got[:12]), 'verify_failed',
+                               extra={'fileSize': size, 'shaExpect': sha, 'shaActual': got})
         try:
             z = zipfile.ZipFile(dst)
         except zipfile.BadZipFile:
@@ -1306,7 +1355,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.7', 'req_path': self.path,
+                'version': '2.1.8', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
