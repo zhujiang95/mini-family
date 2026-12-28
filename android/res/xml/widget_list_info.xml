@@ -12,5 +12,5 @@
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_list_layout"
     android:previewLayout="@layout/widget_list_layout"
-    android:previewImage="@mipmap/ic_launcher"
+    android:previewImage="@drawable/widget_preview_list"
     android:widgetCategory="home_screen"/>

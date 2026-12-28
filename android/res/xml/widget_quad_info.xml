@@ -11,6 +11,6 @@
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_quad_layout"
     android:previewLayout="@layout/widget_quad_layout"
-    android:previewImage="@mipmap/ic_launcher"
+    android:previewImage="@drawable/widget_preview_quad"
     android:widgetCategory="home_screen"
     android:resizeMode="horizontal|vertical"/>
