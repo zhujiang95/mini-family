@@ -653,7 +653,7 @@
 
   function otaCheck() {
     otaStatus('检查中…');
-    fetch(apiBase() + '/api/ota/check').then(r => r.json()).then(j => {
+    fetch(apiBase() + '/api/ota/check').then(apiJson).then(j => {
       if (!j || !j.ok) {
         otaInfo = null;
         $('btn-ota-apply').disabled = true;
@@ -681,7 +681,7 @@
     $('btn-ota-apply').disabled = true;
     otaStatus('开始更新…');
     fetch(apiBase() + '/api/ota/apply', { method: 'POST' })
-      .then(r => r.json())
+      .then(apiJson)
       .then(() => {
         clearInterval(otaTimer);
         otaRunning(true);
@@ -697,7 +697,7 @@
   }
 
   function otaLogView() {
-    fetch(apiBase() + '/api/ota/log').then(r => r.json()).then(j => {
+    fetch(apiBase() + '/api/ota/log').then(apiJson).then(j => {
       const lines = (j && j.lines) || [];
       otaStatus(lines.length ? '更新日志（最近 ' + lines.length + ' 行，完整文件：' + (j.path || '') + '）\n' +
         lines.slice(-10).join('\n') : '暂无更新日志（' + ((j && j.path) || '') + '）');
@@ -705,7 +705,7 @@
   }
 
   function otaPoll() {
-    fetch(apiBase() + '/api/ota/state').then(r => r.json()).then(j => {
+    fetch(apiBase() + '/api/ota/state').then(apiJson).then(j => {
       const stage = j.stage || '';
       const pct = j.pct || 0;
       if (stage === 'done') {
@@ -756,7 +756,7 @@
     apkStatus('获取安装包信息…');
     fetch(apiBase() + '/version.json').then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
+      return apiJson(r);
     }).then(function (j) {
       if (!j || !j.apkUrl) throw new Error('包信息缺失');
       apkPkg = j;
@@ -788,10 +788,25 @@
     return (XJ.getServer() || '').replace(/\/+$/, '');
   }
 
+  // 安全 JSON 解析：反代/网关不转发 /api/* 时会返回 HTML（登录页/404 页），
+  // 直接 r.json() 只会抛 "Unexpected token '<'" 让人无从排查；这里给出 HTTP 状态、
+  // 响应开头预览和直连建议，一眼定位是网关拦截还是服务异常。
+  function apiJson(resp) {
+    return resp.text().then(function (txt) {
+      try {
+        return JSON.parse(txt);
+      } catch (e) {
+        const head = txt.trim().slice(0, 60).replace(/\s+/g, ' ');
+        throw new Error('HTTP ' + resp.status + ' 返回非 JSON' + (head ? '：「' + head + '」' : '') +
+          '。若通过域名/反代访问，请改用 http://NAS_IP:8090 直连试试');
+      }
+    });
+  }
+
   function exportBackup() {
     const base = apiBase();
     $('bk-status').textContent = '正在导出…';
-    fetch(base + '/api/data').then(r => r.json()).then(j => {
+    fetch(base + '/api/data').then(r => apiJson(r)).then(j => {
       const n = Object.keys((j && j.sections) || {}).length;
       if (!n) throw new Error('服务器没有数据');
       const blob = new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' });
@@ -839,7 +854,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' }, // text/plain 免 CORS 预检
       body: JSON.stringify(pendingImport)
-    }).then(r => r.json()).then(j => {
+    }).then(r => apiJson(r)).then(j => {
       if (j && j.ok) {
         $('bk-status').textContent = '导入成功，各端将在 15 秒内自动同步';
         toast('导入成功');

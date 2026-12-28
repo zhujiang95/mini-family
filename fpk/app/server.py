@@ -1388,7 +1388,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.10', 'req_path': self.path,
+                'version': '2.1.11', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -1514,6 +1514,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return None
+        if path.startswith('/api/'):
+            # 未知 API 返回 JSON 而非基类 HTML 404 页：前端统一按 JSON 解析，
+            # HTML 只会让 r.json() 抛 "Unexpected token '<'" 掩盖真实问题
+            return self.send_json(404, {'ok': False, 'err': '未知接口 ' + path})
         return super().do_GET()
 
     def do_HEAD(self):
@@ -1562,8 +1566,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/api/migrate':
             return self.send_json(200, do_migrate())
         if path != '/api/data':
-            self.send_error(404)
-            return
+            return self.send_json(404, {'ok': False, 'err': '未知接口 ' + path})
         raw = self.read_body()
         if raw is None:
             return self.send_json(400, {'ok': False, 'err': 'bad body size'})
