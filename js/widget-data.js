@@ -222,15 +222,17 @@
   }
 
   // ---------- 备忘待办（角色偏好过滤；due 截止日字段为可选增量） ----------
-  function roleFilter() {
+  function roleFilter(sec) {
     // memo-todo 侧存两种格式兼容：裸值（''/'__none__'/roleId）或 JSON {lists,quad}（清单页+象限页双偏好）
+    // sec='quad' 时取象限页偏好（req9.3-⑥ 概览计数与应用内四象限页一致），默认取清单页偏好
+    var key = (sec === 'quad') ? 'quad' : 'lists';
     var v = '';
     try { v = localStorage.getItem('mt_ui_role') || ''; } catch (e) { /* 忽略 */ }
     if (!v) return '';
     if (v.charAt(0) === '{') {
       try {
         var o = JSON.parse(v);
-        return (o && typeof o.lists === 'string') ? o.lists : '';
+        return (o && typeof o[key] === 'string') ? o[key] : '';
       } catch (e) { return ''; }
     }
     return v;
@@ -314,7 +316,12 @@
     var rows = mtItems().filter(function (it) {
       return it && it.text && cfgRoleMatch(it, cfg.role) && (cfg.showDone || !it.done);
     });
-    if (cfg.sort === 'due') rows.sort(function (a, b) { return dueSortVal(a) - dueSortVal(b); });
+    // 与应用内四象限页口径一致（req9.3-⑥）：已完成沉底；default=最新添加（ts 倒序），due=截止日升序
+    rows.sort(function (a, b) {
+      if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+      if (cfg.sort === 'due') return dueSortVal(a) - dueSortVal(b);
+      return (parseInt(b.ts, 10) || 0) - (parseInt(a.ts, 10) || 0);
+    });
     return rows.slice(0, 40).map(wRowOf);
   }
 
@@ -325,15 +332,18 @@
       return { name: (t && t.name) || name, icon: QUAD_ICONS[i], n: 0 };
     });
     var rf = roleFilter();
+    var rfQuad = roleFilter('quad'); // 象限计数/预览按象限页偏好（req9.3-⑥ 与应用内一致）
     var today = stripD(now || new Date());
     var todos = [], dueToday = [], dueSoon = [];
     var quadItems = { q0: [], q1: [], q2: [], q3: [] };
     mtItems().forEach(function (it) {
       if (it.done) return;
-      if (!roleMatch(it, rf)) return;
       var q = Math.min(3, Math.max(0, parseInt(it.q, 10) || 0));
-      quad[q].n++;
-      if (quadItems['q' + q].length < 6) quadItems['q' + q].push({ text: it.text, role: roleNameOf(it) });
+      if (roleMatch(it, rfQuad)) {
+        quad[q].n++;
+        if (quadItems['q' + q].length < 6) quadItems['q' + q].push({ text: it.text, role: roleNameOf(it) });
+      }
+      if (!roleMatch(it, rf)) return;
       if (todos.length < 6) todos.push({ text: it.text, q: q, role: roleNameOf(it) });
       var due = parseD(it.due);
       if (due) {
