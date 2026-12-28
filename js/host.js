@@ -3,7 +3,7 @@
 // 后续新增模块：在 modules 数组加一行 { id, name, icon, url }，主页宫格自动渲染。
 window.XJ = {
   APP: 'mini-family',
-  VERSION: '1.9.0',
+  VERSION: '2.1.0',
   SERVER_KEY: 'xj_server', // NAS 数据中心地址（http://IP:8090），显式存空 = 相对路径本机模式
   CITY_KEY: 'xj_city',     // { name, lat, lon } 家庭所在城市（天气用）
   CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/60/90/180/365，0 = 全部
@@ -17,12 +17,10 @@ window.XJ = {
     { id: 'time-calendar', name: '时光日历', icon: 'assets/icons/time-calendar.png', url: 'modules/time-calendar/index.html' },
     { id: 'family-tree',   name: '族谱',     icon: 'assets/icons/family-tree.png',   url: 'modules/family-tree/index.html' },
     { id: 'car-care',      name: '爱车保养', icon: 'assets/icons/car-care.png',      url: 'modules/car-care/index.html' },
-    { id: 'expiry-mgr',    name: '到期管家', icon: 'assets/icons/expiry-mgr.png',    url: 'modules/expiry-mgr/index.html' },
     { id: 'belonging-mgr', name: '家当管理', icon: 'assets/icons/belonging-mgr.png', url: 'modules/belonging-mgr/index.html' },
     { id: 'memo-todo',     name: '备忘待办', icon: 'assets/icons/memo-todo.png',     url: 'modules/memo-todo/index.html' },
     { id: 'family-recipe', name: '家庭菜谱', icon: 'assets/icons/family-recipe.png', url: 'modules/family-recipe/index.html' },
     { id: 'weather-pro',   name: '天气预报', icon: 'assets/icons/weather-pro.png',   url: 'modules/weather-pro/index.html' },
-    { id: 'account-vault', name: '账号管家', icon: 'assets/icons/account-vault.png', url: 'modules/account-vault/index.html' },
     { id: 'family-finance', name: '家庭收支', icon: 'assets/icons/family-finance.png', url: 'modules/family-finance/index.html' },
     { id: 'growth-tracker', name: '生长记录', icon: 'assets/icons/growth-tracker.png', url: 'modules/growth-tracker/index.html' },
     { id: 'travel-plan',   name: '旅行规划', icon: 'assets/icons/travel-plan.png',   url: 'modules/travel-plan/index.html' },
@@ -72,14 +70,21 @@ window.XJ = {
   },
 
   getCdWindow() {
+    // 'feb' = 当前年度 2 月档（2/1 ~ 2/28 或闰年 2/29），其余为天数窗口
     try {
-      const n = parseInt(localStorage.getItem(this.CD_WINDOW_KEY), 10);
+      const raw = localStorage.getItem(this.CD_WINDOW_KEY);
+      if (raw === 'feb') return 'feb';
+      const n = parseInt(raw, 10);
       if (n === 0 || (n >= 7 && n <= 3650)) return n;
     } catch (e) { /* 忽略 */ }
     return 90; // 默认近 3 个月
   },
 
   setCdWindow(days) {
+    if (days === 'feb') {
+      try { localStorage.setItem(this.CD_WINDOW_KEY, 'feb'); } catch (e) { /* 忽略 */ }
+      return;
+    }
     const n = parseInt(days, 10);
     try { localStorage.setItem(this.CD_WINDOW_KEY, String(isNaN(n) ? 90 : n)); } catch (e) { /* 忽略 */ }
   },

@@ -81,6 +81,10 @@ public class XjtWidgetProvider extends AppWidgetProvider {
     private static RemoteViews buildRemoteViews(Context context) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_layout);
 
+        // 深浅色主题（req9.1）：背景按 70% 档（本组件无 cfg 配置），全部文字按夜色覆盖
+        boolean night = XjtWidgetUtil.isNight(context);
+        applyTheme(views, night);
+
         // 日期/星期由当前时间原生计算（小组件常驻桌面，日期必须自己走，不能依赖主页写入的缓存）
         Calendar now = Calendar.getInstance();
         views.setTextViewText(R.id.tv_date,
@@ -141,6 +145,16 @@ public class XjtWidgetProvider extends AppWidgetProvider {
             views.setViewVisibility(cdId(i), View.VISIBLE);
         }
         return views;
+    }
+
+    /** 深浅色换肤（req9.1）：根容器换 8 档背景，日期/星期/天气/农历/倒计时按夜色覆盖 */
+    private static void applyTheme(RemoteViews views, boolean night) {
+        XjtWidgetUtil.applyBg(views, R.id.widget_root, night, 3);
+        views.setTextColor(R.id.tv_date, XjtWidgetUtil.colorTitle(night));
+        views.setTextColor(R.id.tv_week, XjtWidgetUtil.colorSecondary(night));
+        views.setTextColor(R.id.tv_wx, XjtWidgetUtil.colorSecondary(night));
+        views.setTextColor(R.id.tv_lunar, XjtWidgetUtil.colorSecondary(night));
+        for (int i = 0; i < MAX_CD; i++) views.setTextColor(cdId(i), XjtWidgetUtil.colorBody(night));
     }
 
     /** 从第 from 行起隐藏全部倒计时行 */

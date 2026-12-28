@@ -6,7 +6,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@drawable/widget_bg"
+    android:background="@drawable/widget_bg_light_70"
     android:padding="14dp">
 
     <LinearLayout
@@ -20,7 +20,7 @@
             android:layout_height="wrap_content"
             android:textSize="20sp"
             android:textStyle="bold"
-            android:textColor="#F2EFE9"
+            android:textColor="#3A3630"
             android:text="12月23日"/>
 
         <TextView
@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:layout_marginLeft="8dp"
             android:textSize="13sp"
-            android:textColor="#CFC9BE"
+            android:textColor="#8A8276"
             android:text="星期二"/>
 
         <!-- weight=1 弹性空隙（RemoteViews 不保证支持裸 View，用空文本 TextView 兜底） -->
@@ -43,7 +43,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textSize="13sp"
-            android:textColor="#CFC9BE"
+            android:textColor="#8A8276"
             android:text="☀ 晴 12° 济南"/>
     </LinearLayout>
 
@@ -53,7 +53,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:textSize="12sp"
-        android:textColor="#A8A199"
+        android:textColor="#8A8276"
         android:maxLines="1"
         android:ellipsize="end"
         android:text="丙午年(马) 冬月初三 · 大雪"/>
@@ -64,7 +64,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:textSize="13sp"
-        android:textColor="#E8E4DC"
+        android:textColor="#5A544A"
         android:maxLines="1"
         android:visibility="gone"
         android:text=""/>
@@ -75,7 +75,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:textSize="13sp"
-        android:textColor="#E8E4DC"
+        android:textColor="#5A544A"
         android:maxLines="1"
         android:visibility="gone"
         android:text=""/>
@@ -86,7 +86,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:textSize="13sp"
-        android:textColor="#E8E4DC"
+        android:textColor="#5A544A"
         android:maxLines="1"
         android:visibility="gone"
         android:text=""/>

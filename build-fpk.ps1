@@ -8,6 +8,16 @@ $Dist = Join-Path (Split-Path -Parent $Root) '.dist\app'   # 工作区 .dist/app
 $WsRoot = Split-Path -Parent $Root                            # workspace root
 $Fnpack = Join-Path $WsRoot '.tools\fnpack.exe'
 
+# 0. Generate default OTA source config shipped inside the fpk:
+#    server.py 启动时若数据目录无 ota_cfg.json 则拷入此默认（已有配置不覆盖，见 seed_ota_cfg）
+#    proxy 为 Release 资产下载加速前缀；GitHub API 检查始终直连
+$OtaDefault = @{ repo = 'zhujiang95/mini-family'; proxy = 'https://ghfast.top/'; channel = 'stable' }
+$OtaJson = $OtaDefault | ConvertTo-Json -Compress
+New-Item -ItemType Directory -Force -Path (Join-Path $FpkDir 'app') | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $FpkDir 'app\ota_cfg.default.json'), $OtaJson,
+  (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "OTA default config generated (repo $($OtaDefault.repo))"
+
 # 1. Sync host web assets into fpk/app/www
 $Www = Join-Path $FpkDir 'app\www'
 if (Test-Path $Www) { Remove-Item $Www -Recurse -Force }
@@ -24,8 +34,10 @@ if (Test-Path $AssetsDir) { Remove-Item $AssetsDir -Recurse -Force }
 Copy-Item (Join-Path $Root 'assets') $AssetsDir -Recurse -Force
 
 # 2. Sync module sources from sibling projects (single source of truth)
-foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo-todo',
-                 'family-recipe', 'weather-pro', 'account-vault', 'family-finance',
+# 到期管家 expiry-mgr / 账号管家 account-vault 已于 2.0.0 合并进 belonging-mgr 并退役：
+# 不再打包；其历史 JSON（ex_items_v1 / av_vault_v1）由 belonging-mgr 迁移 + 主页兼容读取兜底。
+foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'memo-todo',
+                 'family-recipe', 'weather-pro', 'family-finance',
                  'growth-tracker', 'travel-plan', 'photo-book', 'belonging-mgr',
                  'health-center', 'contacts')) {
   $src = Join-Path $WsRoot $m
@@ -40,6 +52,12 @@ foreach ($m in @('time-calendar', 'family-tree', 'car-care', 'expiry-mgr', 'memo
   }
 }
 Write-Host "Web assets synced to fpk/app/www (host + modules)"
+
+# www/version.txt：NAS 端本机版本标识（server.py local_web_version() 读它做 OTA 对比；
+# 不写则显示 unknown，永远提示更新甚至被 GitHub 上的旧版降级）
+$FpkVer = @((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -match '^version=(.+?)\s*$' }) -replace '^version=', '')[0].Trim()
+[System.IO.File]::WriteAllText((Join-Path $Www 'version.txt'), ($FpkVer + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "www version stamped: $FpkVer"
 
 # 1.5 Embed OTA package: copy the dist APK matching the manifest version into www/apk and
 # write www/version.json so installed phones can detect/download updates from this NAS.
