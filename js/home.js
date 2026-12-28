@@ -741,6 +741,42 @@
     ba.addEventListener('click', otaApply);
     $('btn-ota-cancel').addEventListener('click', otaCancel);
     $('btn-ota-log').addEventListener('click', otaLogView);
+    const bd = $('btn-apk-dl');
+    if (bd) bd.addEventListener('click', function () { apkEnsure(apkDownload); });
+  }
+
+  // ---------- 手机 APK 手动下载（读 www/version.json 包信息，<a download> 触发浏览器下载） ----------
+  // 手机浏览器打开 NAS 页面 → 设置 → 下载 APK：不依赖 OTA 通道，GitHub 不通也能装安装包。
+  let apkPkg = null;
+
+  function apkStatus(msg) { const el = $('apk-status'); if (el) el.textContent = msg; }
+
+  function apkEnsure(done) {
+    if (apkPkg) { done(); return; }
+    apkStatus('获取安装包信息…');
+    fetch(apiBase() + '/version.json').then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j || !j.apkUrl) throw new Error('包信息缺失');
+      apkPkg = j;
+      apkStatus('内嵌 APK v' + (j.versionName || '?') + '。手机浏览器打开本页后点「下载 APK」，完成后在通知栏点开安装（需允许未知来源）');
+      done();
+    }).catch(function (e) {
+      apkStatus('本机未内嵌 APK 安装包（' + e.message + '）。请先把 NAS 端更新到含 OTA 包的版本');
+    });
+  }
+
+  function apkDownload() {
+    if (!apkPkg || !apkPkg.apkUrl) return;
+    const url = apiBase() + '/' + String(apkPkg.apkUrl).replace(/^\/+/, '');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = String(apkPkg.apkUrl).split('/').pop() || '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    apkStatus('已开始下载：' + url);
   }
 
   // ---------- 数据备份（设置弹层内，走 NAS 数据中心 API） ----------
