@@ -1,3 +1,8 @@
+v2.1.9（NAS 端）
+· 数据目录规范化：「应用文件」区根下的散落文件按模块归入子目录——data.json→data/，热更全套（ota_cfg/ota_cache/ota_state/ota_update.log/ota_download.zip/www_bak/ota_stage）→ota/，运行日志与 PID（app.log/app.pid）→logs/
+· 升级自动迁移：启动时把旧布局散落文件搬入对应子目录（幂等，不丢数据），根下从此只剩分类目录，整目录备份更直观
+· databak/（数据快照）、installers/（安装包）、pic/（相册）位置不变
+
 v2.1.8（NAS 端）
 · 修复热更新下载坏包问题：镜像代理（ghfast.top）长连接错乱吐坏字节时，旧版把错位数据拼进更新包且坏缓存一直复用导致反复失败
 · 现在下载完成立即就地 SHA256 校验，坏包自动删除缓存并换源整包重下；断点续传时核对 Content-Range 起始与远端总长，旧版本缓存/错位流直接废弃重启

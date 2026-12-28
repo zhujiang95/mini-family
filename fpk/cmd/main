@@ -18,8 +18,10 @@ else
   mkdir -p "$SHARE_DIR" 2>/dev/null || true
   DATA_DIR="$SHARE_DIR"
 fi
-PID_FILE="$DATA_DIR/app.pid"
-LOG_FILE="$DATA_DIR/app.log"
+PID_FILE="$DATA_DIR/logs/app.pid"
+LOG_FILE="$DATA_DIR/logs/app.log"
+LOG_DIR="$DATA_DIR/logs"
+mkdir -p "$LOG_DIR" 2>/dev/null || { LOG_DIR="$DATA_DIR"; PID_FILE="$DATA_DIR/app.pid"; LOG_FILE="$DATA_DIR/app.log"; }
 
 # 旧版本可能把 PID 文件留在了其他位置，stop 时全部尝试清理，防止旧进程残留占端口
 LEGACY_PID_FILES="$PKGVAR/app.pid $SHARE_DIR/app.pid /var/apps/mini-family/var/app.pid $APPSHARE/app.pid"

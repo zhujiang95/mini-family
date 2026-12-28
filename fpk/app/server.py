@@ -56,11 +56,12 @@ MAX_BODY = 64 * 1024 * 1024  # 请求体上限 64MB（小家族含照片 dataURL
 APP = 'mini-family'
 
 # ===== NAS 端 Web 热更新（req4：GitHub Release 拉整包 → 校验 → 原子换 www）=====
-# 配置 <DATA_ROOT>/ota_cfg.json：{"repo":"owner/repo","proxy":"https://ghfast.top/","channel":"stable",
+# 配置/进度/缓存/日志全部归位 <DATA_ROOT>/ota/ 子目录（v2.1.9 目录规范化）：
+# 配置 ota/ota_cfg.json：{"repo":"owner/repo","proxy":"https://ghfast.top/","channel":"stable",
 #                                  "dlTimeout":60,"retries":3}（后两项可省，见 ota_cfg 默认值）
-# 进度 <DATA_ROOT>/ota_state.json；缓存 <DATA_ROOT>/ota_cache.json；
-# 下载 <DATA_ROOT>/ota_download.zip（Range 断点续传，取消/失败后重试不从头下）；
-# 暂存 <DATA_ROOT>/ota_stage/www；旧版备份 <DATA_ROOT>/www_bak；更新日志 <DATA_ROOT>/ota_update.log。
+# 进度 ota/ota_state.json；缓存 ota/ota_cache.json；
+# 下载 ota/ota_download.zip（Range 断点续传，取消/失败后重试不从头下）；
+# 暂存 ota/ota_stage/www；旧版备份 ota/www_bak；更新日志 ota/ota_update.log。
 # 发布资产约定：web-dist.zip（内含 www/ 前缀整包 + server/server.py 服务端副本）
 #   + version.json（{"version","minVer","channel","notes","size","zipSha256","serverSha256"}；
 #   后三项可选——旧版 server 忽略未知字段，server/server.py 条目被旧版 extractall 解出后
@@ -144,7 +145,7 @@ def _os_code(e):
 def ota_log(msg):
     # 追加一行更新日志（客户端「查看日志」经 /api/ota/log 读取），超长裁剪
     try:
-        path = os.path.join(DATA_ROOT, 'ota_update.log')
+        path = os.path.join(OTA_DIR, 'ota_update.log')
         with open(path, 'a', encoding='utf-8') as f:
             f.write('%s %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
         with open(path, encoding='utf-8') as f:
@@ -158,7 +159,7 @@ def ota_log(msg):
 
 def ota_fail(stage, code, msg, extra=None, http=None):
     st = {'stage': 'fail', 'pct': 0, 'msg': msg, 'code': code, 'failStage': stage,
-          'logFile': os.path.join(DATA_ROOT, 'ota_update.log')}
+          'logFile': os.path.join(OTA_DIR, 'ota_update.log')}
     if http:
         st['http'] = http
     if extra:
@@ -176,7 +177,7 @@ def ota_cfg():
            'retries': 3}     # 下载网络错误重试次数（断点续传）
     try:
         # utf-8-sig：兼容用户用记事本手改后留下的 BOM 头
-        with open(os.path.join(DATA_ROOT, 'ota_cfg.json'), encoding='utf-8-sig') as f:
+        with open(os.path.join(OTA_DIR, 'ota_cfg.json'), encoding='utf-8-sig') as f:
             c = json.load(f)
         for k in ('repo', 'proxy', 'channel'):
             if isinstance(c.get(k), str) and c[k]:
@@ -190,7 +191,7 @@ def ota_cfg():
 
 
 def ota_state_file():
-    return os.path.join(DATA_ROOT, 'ota_state.json')
+    return os.path.join(OTA_DIR, 'ota_state.json')
 
 
 def ota_state(upd=None):
@@ -360,7 +361,7 @@ def ota_check():
             'publishedAt': rel.get('published_at'),
             'cfg': {'repo': cfg['repo'], 'channel': cfg['channel'], 'proxy': bool(cfg['proxy'])}}
     try:
-        with open(os.path.join(DATA_ROOT, 'ota_cache.json'), 'w', encoding='utf-8') as f:
+        with open(os.path.join(OTA_DIR, 'ota_cache.json'), 'w', encoding='utf-8') as f:
             json.dump(info, f, ensure_ascii=False)
     except OSError:
         pass
@@ -393,7 +394,7 @@ def _ota_download(cfg, asset, cancel):
     total_hint = int(asset.get('size') or 0)
     timeout = int(cfg.get('dlTimeout') or 60)
     retries = max(1, int(cfg.get('retries') or 3))
-    dst = os.path.join(DATA_ROOT, 'ota_download.zip')
+    dst = os.path.join(OTA_DIR, 'ota_download.zip')
 
     def _dl_one(url):
         """单一源下载（Range 断点续传 + 网络错误指数退避重试）；失败抛 OTAError(code=download_*)."""
@@ -609,7 +610,7 @@ def _ota_work():
     try:
         cfg = ota_cfg()
         try:
-            with open(os.path.join(DATA_ROOT, 'ota_cache.json'), encoding='utf-8') as f:
+            with open(os.path.join(OTA_DIR, 'ota_cache.json'), encoding='utf-8') as f:
                 info = json.load(f)
         except Exception:
             raise OTAError('没有可用的更新信息，请先「检查更新」', 'no_info')
@@ -627,7 +628,7 @@ def _ota_work():
             raise OTACancel()
         stage = 'verify'
         ota_state({'stage': 'verify', 'pct': 0, 'msg': '校验包完整性'})
-        dst = os.path.join(DATA_ROOT, 'ota_download.zip')
+        dst = os.path.join(OTA_DIR, 'ota_download.zip')
         size = os.path.getsize(dst)
         sha = (asset.get('sha256') or '').split(':')[-1]
         if sha:
@@ -655,7 +656,7 @@ def _ota_work():
             stage = 'extract'
             unzip_bytes = sum(i.file_size for i in z.infolist())
             _ota_check_disk(int(unzip_bytes * 1.3) + 16 * 1024 * 1024, '解压更新包')
-            stage_dir = os.path.join(DATA_ROOT, 'ota_stage')
+            stage_dir = os.path.join(OTA_DIR, 'ota_stage')
             shutil.rmtree(stage_dir, ignore_errors=True)
             os.makedirs(stage_dir, exist_ok=True)
             try:
@@ -668,7 +669,7 @@ def _ota_work():
         if not os.path.isdir(src):
             raise OTAError('更新包解压后没有 www/ 目录', 'bad_format')
         stage = 'swap'
-        bak = os.path.join(DATA_ROOT, 'www_bak')
+        bak = os.path.join(OTA_DIR, 'www_bak')
         ota_state({'stage': 'swap', 'pct': 0, 'msg': '替换 www'})
         ota_log('swap: %s -> %s (bak %s)' % (src, WWWDIR, bak))
         if os.path.exists(bak):
@@ -717,7 +718,7 @@ def _ota_work():
 
 def ota_recover_www():
     # 断电/进程中断可能卡在「旧目录已挪走、新目录未换入」之间：启动时检测并自动回滚旧版
-    bak = os.path.join(DATA_ROOT, 'www_bak')
+    bak = os.path.join(OTA_DIR, 'www_bak')
     try:
         if not os.path.isdir(WWWDIR) and os.path.isdir(bak):
             os.rename(bak, WWWDIR)
@@ -734,10 +735,10 @@ def ota_save_cfg(payload):
     for k in ('repo', 'proxy', 'channel'):
         if isinstance(payload.get(k), str):
             cfg[k] = payload[k].strip()
-    tmp = os.path.join(DATA_ROOT, 'ota_cfg.json.tmp')
+    tmp = os.path.join(OTA_DIR, 'ota_cfg.json.tmp')
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(cfg, f, ensure_ascii=False)
-    os.replace(tmp, os.path.join(DATA_ROOT, 'ota_cfg.json'))
+    os.replace(tmp, os.path.join(OTA_DIR, 'ota_cfg.json'))
     return {'ok': True, 'cfg': cfg}
 
 
@@ -781,7 +782,36 @@ if DATA_ROOT is None:
     DATA_ROOT = '/tmp/mini-family-data'
     _ensure_dir(DATA_ROOT)
     DATA_ROOT_DETAIL.append({'name': 'tmp', 'path': DATA_ROOT, 'writable': True})
-DATA_FILE = os.path.join(DATA_ROOT, 'data.json')
+DATA_SUB = os.path.join(DATA_ROOT, 'data')  # 业务数据（data.json）
+OTA_DIR = os.path.join(DATA_ROOT, 'ota')    # 热更全套：配置/状态/日志/下载缓存/www 备份/暂存
+LOG_DIR = os.path.join(DATA_ROOT, 'logs')   # 运行日志与 PID（cmd/main 写 app.log/app.pid）
+DATA_ROOT_DETAIL.append({'name': 'data', 'path': DATA_SUB, 'writable': _ensure_dir(DATA_SUB)})
+DATA_ROOT_DETAIL.append({'name': 'ota', 'path': OTA_DIR, 'writable': _ensure_dir(OTA_DIR)})
+DATA_ROOT_DETAIL.append({'name': 'logs', 'path': LOG_DIR, 'writable': _ensure_dir(LOG_DIR)})
+DATA_FILE = os.path.join(DATA_SUB, 'data.json')
+
+
+def reorganize_data_dirs():
+    # v2.1.9 目录规范化：把历史版本散在数据目录根的文件/目录归位到 data/ ota/ logs/
+    # （幂等；旧位置存在且新位置不存在才搬。「应用文件」区根下从此只剩分类目录，
+    # 便于用户整目录备份：data.json→data/，OTA 全套→ota/，app.log/app.pid→logs/）
+    pairs = [
+        (os.path.join(DATA_ROOT, 'data.json'), DATA_FILE),
+        (os.path.join(DATA_ROOT, 'ota_cfg.json'), os.path.join(OTA_DIR, 'ota_cfg.json')),
+        (os.path.join(DATA_ROOT, 'ota_cache.json'), os.path.join(OTA_DIR, 'ota_cache.json')),
+        (os.path.join(DATA_ROOT, 'ota_state.json'), os.path.join(OTA_DIR, 'ota_state.json')),
+        (os.path.join(DATA_ROOT, 'ota_update.log'), os.path.join(OTA_DIR, 'ota_update.log')),
+        (os.path.join(DATA_ROOT, 'ota_download.zip'), os.path.join(OTA_DIR, 'ota_download.zip')),
+        (os.path.join(DATA_ROOT, 'www_bak'), os.path.join(OTA_DIR, 'www_bak')),
+        (os.path.join(DATA_ROOT, 'ota_stage'), os.path.join(OTA_DIR, 'ota_stage')),
+    ]
+    for old, new in pairs:
+        try:
+            if os.path.exists(old) and not os.path.exists(new):
+                os.makedirs(os.path.dirname(new), exist_ok=True)
+                os.replace(old, new)
+        except OSError:
+            pass
 # 历史数据路径：启动时发现候选位置里有 data.json 而选定位置没有则自动搬迁（幂等）。
 MIGRATE_FILES = [os.path.join(d, 'data.json') for _, d in DATA_CANDIDATES] + [
     '/var/apps/mini-family/var/data.json',
@@ -815,7 +845,7 @@ def seed_ota_cfg():
     # 2) 已有配置但 proxy 键缺失或为空（2.1.0 之前的旧配置）→ 只补 proxy 默认镜像，
     #    其余字段一律不动（网页端改过的 repo/channel 保留）。proxy 明确配置过的视为
     #    用户意愿，不改。生效无需重启：每次检查/更新都重新读 ota_cfg.json。
-    dst = os.path.join(DATA_ROOT, 'ota_cfg.json')
+    dst = os.path.join(OTA_DIR, 'ota_cfg.json')
     default = {'repo': 'zhujiang95/mini-family', 'proxy': 'https://ghfast.top/', 'channel': 'stable'}
     src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota_cfg.default.json')
     if os.path.exists(src):
@@ -1355,7 +1385,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.8', 'req_path': self.path,
+                'version': '2.1.9', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -1383,7 +1413,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if e.extra:
                     extra['detail'] = e.extra
                 try:
-                    with open(os.path.join(DATA_ROOT, 'ota_cache.json'), encoding='utf-8') as f:
+                    with open(os.path.join(OTA_DIR, 'ota_cache.json'), encoding='utf-8') as f:
                         cache = json.load(f)
                     cache['ok'] = False
                     cache['err'] = str(e)
@@ -1395,7 +1425,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(200, extra)
             except Exception as e:
                 try:
-                    with open(os.path.join(DATA_ROOT, 'ota_cache.json'), encoding='utf-8') as f:
+                    with open(os.path.join(OTA_DIR, 'ota_cache.json'), encoding='utf-8') as f:
                         cache = json.load(f)
                     cache['ok'] = False
                     cache['err'] = str(e)
@@ -1409,7 +1439,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, st)
         if path == '/api/ota/log':
             # 更新日志尾部（客户端「查看日志」展示）；path 供用户在 NAS 文件管理器定位
-            log_path = os.path.join(DATA_ROOT, 'ota_update.log')
+            log_path = os.path.join(OTA_DIR, 'ota_update.log')
             try:
                 with open(log_path, encoding='utf-8') as f:
                     lines = f.read().splitlines()
@@ -1572,6 +1602,7 @@ if __name__ == '__main__':
         # 不绑端口不迁移数据；退出码 0 = 新 server.py 可以上线
         print('selfcheck ok', flush=True)
         sys.exit(0)
+    reorganize_data_dirs()  # v2.1.9 目录规范化：旧散落文件归位 data/ ota/ logs/（幂等）
     migrate_legacy_data()
     migrate_legacy_baks()  # 旧散落数据快照归位 databak/（幂等）
     seed_ota_cfg()
