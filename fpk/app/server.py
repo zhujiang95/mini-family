@@ -37,6 +37,7 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -60,7 +61,15 @@ APP = 'mini-family'
 # 进度 <DATA_ROOT>/ota_state.json；缓存 <DATA_ROOT>/ota_cache.json；
 # 下载 <DATA_ROOT>/ota_download.zip（Range 断点续传，取消/失败后重试不从头下）；
 # 暂存 <DATA_ROOT>/ota_stage/www；旧版备份 <DATA_ROOT>/www_bak；更新日志 <DATA_ROOT>/ota_update.log。
-# 发布资产约定：web-dist.zip（内含 www/ 前缀整包）+ version.json（{"version","minVer","channel","notes"}）。
+# 发布资产约定：web-dist.zip（内含 www/ 前缀整包 + server/server.py 服务端副本）
+#   + version.json（{"version","minVer","channel","notes","size","zipSha256","serverSha256"}；
+#   后三项可选——旧版 server 忽略未知字段，server/server.py 条目被旧版 extractall 解出后
+#   随暂存目录丢弃，完全向后兼容）。
+# 两层热更（2026-12-28 v2.1.6）：换完 www 后若包内 server/server.py 与当前不同——
+#   sha256 核对 + 子进程 --selfcheck 试运行（编译+模块级执行，不绑端口）→ 备份 server.py.bak
+#   → 原子替换 → 写最终 done 状态 → os.execv 原地重启（PID 不变，PID 文件/app.log 句柄仍有效）；
+#   校验不过则保留原版旧服务端继续服务（www 已换新）。cmd/main start 兜底：server.py 启动即崩
+#   时自动回滚 server.py.bak 再试一次。
 # 失败提示细分（2026-12-27 req4）：错误码 code + 失败阶段 failStage + HTTP 状态码 + 字节进度 + 日志路径，
 # 覆盖：DNS 解析失败/超时/HTTP 错误/下载中断/SHA256 校验失败/包损坏/磁盘空间不足/权限不足/
 #       解压或替换失败/当前版本低于 minVer 不支持该更新包。GitHub API 不通且配了 proxy 时，
@@ -320,6 +329,7 @@ def ota_check():
     remote = str(rel.get('tag_name') or '').lstrip('vV') or 'unknown'
     notes = str(rel.get('body') or '')
     min_ver = ''
+    server_sha = ''
     manifest = None
     asset = None
     for a in rel.get('assets') or []:
@@ -335,6 +345,7 @@ def ota_check():
             remote = str(manifest['version'])
         notes = str(manifest.get('notes') or notes)
         min_ver = str(manifest.get('minVer') or '')
+        server_sha = str(manifest.get('serverSha256') or '')
         if manifest.get('zipUrl') and not asset:
             # 镜像/自建 version.json 可直接内附 zip 地址（zipUrl/sha256/size 可选）
             asset = {'name': 'web-dist.zip', 'size': int(manifest.get('size') or 0),
@@ -345,7 +356,7 @@ def ota_check():
     force = bool(min_ver) and ver_tuple(min_ver) > ver_tuple(local)
     info = {'ok': True, 'local': local, 'remote': remote, 'tag': rel.get('tag_name'),
             'notes': notes, 'update': upd, 'force': force, 'asset': asset,
-            'minVer': min_ver, 'mirror': mirror_mode,
+            'minVer': min_ver, 'serverSha256': server_sha, 'mirror': mirror_mode,
             'publishedAt': rel.get('published_at'),
             'cfg': {'repo': cfg['repo'], 'channel': cfg['channel'], 'proxy': bool(cfg['proxy'])}}
     try:
@@ -465,6 +476,76 @@ def _ota_download(cfg, asset, cancel):
                    extra={'retries': retries})
 
 
+def _server_self_update(srv_src, info, stage_dir, dst_zip):
+    """两层 OTA 第二层：用更新包内的 server/server.py 热更服务端自身并原地重启。
+    sha256 核对 + 子进程 --selfcheck 试运行（语法编译+模块级代码执行，不绑端口）→
+    备份 server.py.bak → 原子替换 → 清理下载缓存/暂存目录 → 写最终 done 状态
+    → os.execv 原地重启（Linux 下 PID 不变，cmd/main 的 PID 文件与 app.log 句柄仍有效）。
+    重启成功本函数不返回；未通过/失败返回 (False, 中文原因)，调用方按
+    「网页已更新、服务端保留原版/待重启」收尾，不影响已换好的 www。"""
+    cur = os.path.abspath(__file__)
+    try:
+        with open(srv_src, 'rb') as f:
+            new_data = f.read()
+    except OSError as e:
+        return False, '读取包内 server.py 失败：%s' % e
+    want = str(info.get('serverSha256') or '').split(':')[-1].lower()
+    if want:
+        got = hashlib.sha256(new_data).hexdigest()
+        if got != want:
+            ota_log('server: sha mismatch want=%s got=%s' % (want[:12], got[:12]))
+            return False, 'server.py SHA256 校验失败，已保留原版'
+    try:
+        with open(cur, 'rb') as f:
+            cur_data = f.read()
+    except OSError as e:
+        return False, '读取当前 server.py 失败：%s' % e
+    if new_data == cur_data:
+        return False, ''  # 服务端与当前一致，无需热更（不算告警）
+    py = sys.executable or 'python3'
+    try:
+        r = subprocess.run([py, srv_src, '--selfcheck'], capture_output=True, timeout=30)
+        if r.returncode != 0:
+            tail = (r.stderr or b'').decode('utf-8', 'replace').strip().splitlines()[-3:]
+            raise RuntimeError(' | '.join(tail) or 'exit %s' % r.returncode)
+    except Exception as e:
+        ota_log('server: selfcheck failed %s' % e)
+        return False, '新 server.py 试运行未通过，已保留原版（%s）' % str(e)[:200]
+    bak = cur + '.bak'
+    try:
+        with open(bak, 'wb') as f:
+            f.write(cur_data)
+    except OSError as e:
+        return False, '备份 server.py.bak 失败：%s' % e
+    try:
+        tmp = cur + '.new'
+        with open(tmp, 'wb') as f:
+            f.write(new_data)
+        os.replace(tmp, cur)
+    except OSError as e:
+        return False, '替换 server.py 失败：%s' % e
+    ota_log('server: updated, backup=%s, execv restart' % bak)
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    try:
+        os.remove(dst_zip)
+    except OSError:
+        pass
+    # 重启前写最终完成状态：重启后 /api/ota/state 仍返回 done，前端据此刷新页面
+    ota_state({'stage': 'done', 'pct': 100, 'version': local_web_version(),
+               'serverUpdated': True,
+               'msg': '更新完成（含服务端），服务已自动重启，刷新页面生效'})
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    try:
+        os.execv(py, [py, cur] + sys.argv[1:])
+    except Exception as e:
+        ota_log('server: execv failed %s' % e)
+        return False, 'server.py 已更新但自动重启失败：%s（重启应用后生效）' % str(e)[:200]
+
+
 def ota_apply_async():
     if not OTA_RUN.acquire(blocking=False):
         st = ota_state()
@@ -554,14 +635,25 @@ def _ota_work():
             os.rename(bak, WWWDIR)  # 换入失败立即回滚旧版
             raise OTAError('替换失败：新目录换入出错（%s），已回滚旧版' % (getattr(e, 'strerror', None) or e),
                            _os_code(e) if _os_code(e) != 'unknown' else 'swap_failed')
+        # ---- 两层热更第二层：包内带 server/server.py 时热更服务端自身 ----
+        stage = 'server'
+        srv_src = os.path.join(stage_dir, 'server', 'server.py')
+        server_warn = ''
+        if os.path.isfile(srv_src):
+            ota_state({'stage': 'server', 'pct': 95, 'msg': '检查服务端更新'})
+            _updated, server_warn = _server_self_update(srv_src, info, stage_dir, dst)
+            if _updated:
+                return  # 已 execv 自重启，后续代码不会执行（双保险）
         shutil.rmtree(stage_dir, ignore_errors=True)
         try:
             os.remove(dst)
         except OSError:
             pass
         ver = local_web_version()
-        ota_log('apply: done version=%s' % ver)
-        ota_state({'stage': 'done', 'pct': 100, 'msg': '更新完成，刷新页面生效', 'version': ver})
+        msg = '更新完成，刷新页面生效' + ('（服务端：%s）' % server_warn if server_warn else '')
+        ota_log('apply: done version=%s%s' % (ver, ' server_warn=%s' % server_warn if server_warn else ''))
+        ota_state({'stage': 'done', 'pct': 100, 'msg': msg, 'version': ver,
+                   'serverUpdated': False})
     except OTACancel:
         ota_log('apply: cancelled by user')
         ota_state({'stage': 'cancel', 'pct': 0,
@@ -1214,7 +1306,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.5', 'req_path': self.path,
+                'version': '2.1.6', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -1426,6 +1518,11 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    if '--selfcheck' in sys.argv:
+        # OTA 服务端自热更前的试运行探针：只执行模块级代码（导入+目录探测），
+        # 不绑端口不迁移数据；退出码 0 = 新 server.py 可以上线
+        print('selfcheck ok', flush=True)
+        sys.exit(0)
     migrate_legacy_data()
     migrate_legacy_baks()  # 旧散落数据快照归位 databak/（幂等）
     seed_ota_cfg()
