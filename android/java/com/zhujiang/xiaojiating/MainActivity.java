@@ -544,5 +544,22 @@ public class MainActivity extends Activity {
                 return "err:" + e.getMessage();
             }
         }
+
+        /** JS 调用（memo-todo 提醒）：全量下发提醒清单（替换式排程），返回 "ok:N"/"err:..." */
+        @JavascriptInterface
+        public String setReminders(String json) {
+            return ReminderHelper.setReminders(MainActivity.this, json);
+        }
+
+        /** JS 调用（memo-todo 提醒）：Android 13+ 申请通知权限；已授权/低版本返回 "ok"，弹申请返回 "requested" */
+        @JavascriptInterface
+        public String notifPermission() {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                    android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3003);
+                return "requested";
+            }
+            return "ok";
+        }
     }
 }

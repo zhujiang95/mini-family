@@ -1,8 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="33"
-    android:versionName="2.1.5">
+    android:versionCode="34"
+    android:versionName="2.1.6">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
@@ -13,6 +13,12 @@
   <!-- 通讯录模块：与手机系统通讯录双向同步（读取 + 写入，运行时动态申请） -->
   <uses-permission android:name="android.permission.READ_CONTACTS"/>
   <uses-permission android:name="android.permission.WRITE_CONTACTS"/>
+  <!-- 事项提醒：系统通知（Android 13+ 运行时申请）+ 闹钟排程（12+ 未授权精确闹钟自动降级非精确）
+       + 开机/时间校准重排 + 到点振动 -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
 
   <application
       android:label="小家庭"
@@ -50,5 +56,15 @@
         android:taskAffinity="com.zhujiang.xiaojiating.quadadd"
         android:excludeFromRecents="true"
         android:windowSoftInputMode="adjustResize"/>
+    <!-- 事项提醒：到点弹系统通知（ReminderReceiver）；开机/时间校准/时区变化按
+         files/reminders.json 持久化清单重排（BootReceiver），APP 无需在前台 -->
+    <receiver android:name=".ReminderReceiver" android:exported="false"/>
+    <receiver android:name=".BootReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.TIME_SET"/>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>
