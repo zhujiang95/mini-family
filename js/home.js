@@ -570,6 +570,7 @@
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
     resetImportBtn();
+    loadLocalVersion(); // 每次打开设置刷新当前版本（OTA 更新后重开即见新版）
     $('roles-panel').classList.add('hidden'); // 角色面板恢复折叠
     $('btn-roles-open').textContent = '展开管理角色';
     roleEditId = null; disarmDel();
@@ -764,6 +765,19 @@
 
   function otaStatus(msg) { $('ota-status').textContent = msg; }
 
+  // 当前版本常驻显示：NAS 网页直接读 www/version.txt（OTA 更新后重开设置即见新版本）；
+  // 手机 APK 内无此文件 → 回退 /api/ota/state（轻量接口，响应自带 local，不触发 GitHub 检查）
+  function loadLocalVersion() {
+    const el = $('ota-version');
+    if (!el) return;
+    const show = v => { el.textContent = '当前版本 ' + (v || 'unknown'); };
+    fetch('version.txt?t=' + Date.now())
+      .then(r => r.ok ? r.text() : Promise.reject(new Error('no version.txt')))
+      .then(t => show(t.trim()))
+      .catch(() => fetch(apiBase() + '/api/ota/state').then(apiJson).then(j => show(j && j.local))
+        .catch(() => show('unknown')));
+  }
+
   function fmtBytes(n) {
     n = +n || 0;
     if (n >= 1073741824) return (n / 1073741824).toFixed(2) + 'GB';
@@ -881,6 +895,7 @@
     $('btn-ota-log').addEventListener('click', otaLogView);
     const bd = $('btn-apk-dl');
     if (bd) bd.addEventListener('click', function () { apkEnsure(apkDownload); });
+    loadLocalVersion(); // 初始化即显示当前版本
   }
 
   // ---------- 手机 APK 手动下载（读 www/version.json 包信息，<a download> 触发浏览器下载） ----------
