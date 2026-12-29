@@ -19,9 +19,10 @@ import org.json.JSONObject;
 
 /**
  * 四象限 2×2 交互小组件（2.1.3 起唯一保留的桌面组件，且支持桌面直操作）：
- * 标题栏「📋四象限」+ ＋（桌面快捷新增弹窗）/⚙（wt=quadcfg 组件设置，进 APP）；
+ * 标题栏「📋四象限」+ ＋（桌面快捷新增弹窗）/⟳（wt=refresh 静默刷新快照，兜底系统刷新延迟）/⚙
+ * （wt=quadcfg 组件设置，进 APP）；
  * 2×2 宫格四色格底（亮/暗两套 drawable），每格=格头(Ⅰ..Ⅳ+象限名+计数，点击 wt=quad)
- * + 3 槽位(复选框 ◯/✓ + 标题单行省略 + 时间行「每天 今天 09:49-10:00」单行省略)
+ * + 4 槽位(复选框 ◯/✓ + 标题单行省略 + 时间行「每天 今天 09:49-10:00」单行省略)
  * +「更多 N 项 ›」(过滤后总数 > 显示数时) + 空态「暂无事项」/停用象限「已停用」。
  * 数据：quad[]（名称/色/启停/计数，按 quadTitles.sort 排序后的 2×2 位置序）+ wQuad4.{q0..q3}
  * （条目 id/text/done/time，JS 已按 cfg.quad 过滤排序截断）+ wQuad4N（各位置过滤后总数，供「更多」）。
@@ -31,20 +32,21 @@ import org.json.JSONObject;
  *   ＋ → QuadQuickAddActivity 半透明弹窗内新增，同样落快照与队列。
  * 点击区域 view 级隔离：标题/时间→按 cfg.quad.click（detail=openitem 详情编辑 / quad=四象限页）；
  * 已完成标题删除线置灰（Spannable 跨进程保留）。
- * 尺寸适配 onAppWidgetOptionsChanged：宽 <310dp 每格 1 条、<430dp 2 条、否则按配置(≤3)；
+ * 尺寸适配 onAppWidgetOptionsChanged：宽 <310dp 每格 1 条、<430dp 2 条、否则按配置(≤4)；
  * 高度不足时同步压缩条数（时间行随条数隐藏）。
  */
 public class XjtQuad4WidgetProvider extends AppWidgetProvider {
 
     /** 每格条目槽位数（与布局 wq4_r{c}{s} 对应） */
-    private static final int MAX_SLOTS = 3;
+    private static final int MAX_SLOTS = 4;
 
     /** 复选框桌面直完成的自定义广播 action（onReceive 处理，不经 APP 界面） */
     public static final String ACTION_TOGGLE = "com.zhujiang.xiaojiating.action.WQ4_TOGGLE";
 
-    /** 按钮requestCode 序号：0=标题 2=＋ 4=⚙（1/3 已随 ⏰/⟳ 按钮移除，保留原编码间距） */
+    /** 按钮requestCode 序号：0=标题 2=＋ 3=⟳ 4=⚙（1 为 ⏰ 按钮退役后的空位，保留原编码间距） */
     private static final int BTN_TITLE = 0;
     private static final int BTN_ADD = 2;
+    private static final int BTN_REFRESH = 3;
     private static final int BTN_CFG = 4;
 
     /** quad 数组缺失时的象限名/序号兜底 */
@@ -162,15 +164,18 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         boolean night = XjtWidgetUtil.isNight(context);
         XjtWidgetUtil.applyBg(views, R.id.wq4_root, night, XjtWidgetUtil.optOpacity(data, "quad"));
 
-        // 标题栏：标题→四象限页；＋→桌面快捷新增弹窗；⚙→组件设置（进 APP）
+        // 标题栏：标题→四象限页；＋→桌面快捷新增弹窗；⟳→静默刷新快照兜底；⚙→组件设置（进 APP）
         views.setOnClickPendingIntent(R.id.wq4_title, XjtWidgetUtil.openMain(context,
                 XjtWidgetUtil.MOD_MEMO, "wt=quad", XjtWidgetUtil.reqBtn(appWidgetId, BTN_TITLE)));
         views.setOnClickPendingIntent(R.id.wq4_add, openQuickAdd(context,
                 XjtWidgetUtil.reqBtn(appWidgetId, BTN_ADD)));
+        views.setOnClickPendingIntent(R.id.wq4_refresh, XjtWidgetUtil.openMain(context,
+                XjtWidgetUtil.MOD_MEMO, "wt=refresh", XjtWidgetUtil.reqBtn(appWidgetId, BTN_REFRESH)));
         views.setOnClickPendingIntent(R.id.wq4_cfg, XjtWidgetUtil.openMain(context,
                 XjtWidgetUtil.MOD_MEMO, "wt=quadcfg", XjtWidgetUtil.reqBtn(appWidgetId, BTN_CFG)));
         views.setTextColor(R.id.wq4_title, XjtWidgetUtil.colorTitle(night));
         views.setTextColor(R.id.wq4_add, XjtWidgetUtil.colorAccent(night));
+        views.setTextColor(R.id.wq4_refresh, XjtWidgetUtil.colorAccent(night));
         views.setTextColor(R.id.wq4_cfg, XjtWidgetUtil.colorAccent(night));
 
         if (data == null) {
@@ -187,8 +192,8 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         if (cfgRoot != null) cfgO = cfgRoot.optJSONObject("quad");
         boolean clickQuad = cfgO != null && "quad".equals(cfgO.optString("click", "detail"));
         boolean showTime = cfgO == null || cfgO.optBoolean("showTime", true);
-        int cfgCount = cfgO == null ? 2 : cfgO.optInt("count", 2);
-        if (cfgCount < 1) cfgCount = 2;
+        int cfgCount = cfgO == null ? 3 : cfgO.optInt("count", 3);
+        if (cfgCount < 1) cfgCount = 3;
         if (cfgCount > MAX_SLOTS) cfgCount = MAX_SLOTS;
 
         JSONArray quad = data.optJSONArray("quad");
@@ -311,33 +316,33 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         }
     }
 
-    /** 槽位 view id 表：行/复选框/标题/时间 × 4 格 × 3 槽 */
+    /** 槽位 view id 表：行/复选框/标题/时间 × 4 格 × 4 槽 */
     private static final int[][] rowIds = {
-            {R.id.wq4_r00, R.id.wq4_r01, R.id.wq4_r02},
-            {R.id.wq4_r10, R.id.wq4_r11, R.id.wq4_r12},
-            {R.id.wq4_r20, R.id.wq4_r21, R.id.wq4_r22},
-            {R.id.wq4_r30, R.id.wq4_r31, R.id.wq4_r32}
+            {R.id.wq4_r00, R.id.wq4_r01, R.id.wq4_r02, R.id.wq4_r03},
+            {R.id.wq4_r10, R.id.wq4_r11, R.id.wq4_r12, R.id.wq4_r13},
+            {R.id.wq4_r20, R.id.wq4_r21, R.id.wq4_r22, R.id.wq4_r23},
+            {R.id.wq4_r30, R.id.wq4_r31, R.id.wq4_r32, R.id.wq4_r33}
     };
     private static final int[][] cbIds = {
-            {R.id.wq4_cb00, R.id.wq4_cb01, R.id.wq4_cb02},
-            {R.id.wq4_cb10, R.id.wq4_cb11, R.id.wq4_cb12},
-            {R.id.wq4_cb20, R.id.wq4_cb21, R.id.wq4_cb22},
-            {R.id.wq4_cb30, R.id.wq4_cb31, R.id.wq4_cb32}
+            {R.id.wq4_cb00, R.id.wq4_cb01, R.id.wq4_cb02, R.id.wq4_cb03},
+            {R.id.wq4_cb10, R.id.wq4_cb11, R.id.wq4_cb12, R.id.wq4_cb13},
+            {R.id.wq4_cb20, R.id.wq4_cb21, R.id.wq4_cb22, R.id.wq4_cb23},
+            {R.id.wq4_cb30, R.id.wq4_cb31, R.id.wq4_cb32, R.id.wq4_cb33}
     };
     private static final int[][] tIds = {
-            {R.id.wq4_t00, R.id.wq4_t01, R.id.wq4_t02},
-            {R.id.wq4_t10, R.id.wq4_t11, R.id.wq4_t12},
-            {R.id.wq4_t20, R.id.wq4_t21, R.id.wq4_t22},
-            {R.id.wq4_t30, R.id.wq4_t31, R.id.wq4_t32}
+            {R.id.wq4_t00, R.id.wq4_t01, R.id.wq4_t02, R.id.wq4_t03},
+            {R.id.wq4_t10, R.id.wq4_t11, R.id.wq4_t12, R.id.wq4_t13},
+            {R.id.wq4_t20, R.id.wq4_t21, R.id.wq4_t22, R.id.wq4_t23},
+            {R.id.wq4_t30, R.id.wq4_t31, R.id.wq4_t32, R.id.wq4_t33}
     };
     private static final int[][] mIds = {
-            {R.id.wq4_m00, R.id.wq4_m01, R.id.wq4_m02},
-            {R.id.wq4_m10, R.id.wq4_m11, R.id.wq4_m12},
-            {R.id.wq4_m20, R.id.wq4_m21, R.id.wq4_m22},
-            {R.id.wq4_m30, R.id.wq4_m31, R.id.wq4_m32}
+            {R.id.wq4_m00, R.id.wq4_m01, R.id.wq4_m02, R.id.wq4_m03},
+            {R.id.wq4_m10, R.id.wq4_m11, R.id.wq4_m12, R.id.wq4_m13},
+            {R.id.wq4_m20, R.id.wq4_m21, R.id.wq4_m22, R.id.wq4_m23},
+            {R.id.wq4_m30, R.id.wq4_m31, R.id.wq4_m32, R.id.wq4_m33}
     };
 
-    /** 尺寸分档：宽度决定每格条数（<310dp→1、<430dp→2、否则按配置≤3），高度不足压缩并隐藏时间行 */
+    /** 尺寸分档：宽度决定每格条数（<310dp→1、<430dp→2、否则按配置≤4），高度不足压缩并隐藏时间行 */
     private static SizeFit sizeFit(Context context, int appWidgetId, Bundle opts, int cfgCount, boolean cfgShowTime) {
         int w = 0, h = 0;
         Bundle o = opts != null ? opts : AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId);
@@ -355,6 +360,9 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
             // 矮组件：时间行藏不住，压缩条数并隐藏时间行
             showTime = false;
             perQuad = Math.min(perQuad, h < 200 ? 1 : 2);
+        } else if (h > 0 && h < 330) {
+            // 高度只够 3 条（含时间行）：第 4 条让位，防裁切
+            perQuad = Math.min(perQuad, 3);
         }
         return new SizeFit(perQuad, showTime);
     }

@@ -1,6 +1,7 @@
 package com.zhujiang.xiaojiating;
 
 import android.app.Activity;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
@@ -30,6 +31,9 @@ public class QuadQuickAddActivity extends Activity {
         // 半透明浮层：不设内容视图背景，WebView 页面自身透明底 + 底部卡片
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         WebView webView = new WebView(this);
+        // WebView 默认自带不透明底色，会把页面遮罩叠成整屏灰幕、挡住桌面壁纸；
+        // 设为透明后 rgba 遮罩直接与桌面混合，呈现真正的「桌面弹窗」效果
+        webView.setBackgroundColor(Color.TRANSPARENT);
         setContentView(webView);
 
         WebSettings s = webView.getSettings();

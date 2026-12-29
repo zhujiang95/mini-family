@@ -22,7 +22,6 @@ window.XJ = {
     { id: 'family-recipe', name: '家庭菜谱', icon: 'assets/icons/family-recipe.png', url: 'modules/family-recipe/index.html' },
     { id: 'weather-pro',   name: '天气预报', icon: 'assets/icons/weather-pro.png',   url: 'modules/weather-pro/index.html' },
     { id: 'family-finance', name: '家庭收支', icon: 'assets/icons/family-finance.png', url: 'modules/family-finance/index.html' },
-    { id: 'growth-tracker', name: '生长记录', icon: 'assets/icons/growth-tracker.png', url: 'modules/growth-tracker/index.html' },
     { id: 'travel-plan',   name: '旅行规划', icon: 'assets/icons/travel-plan.png',   url: 'modules/travel-plan/index.html' },
     { id: 'photo-book',    name: '照片书',   icon: 'assets/icons/photo-book.png',    url: 'modules/photo-book/index.html' },
     { id: 'health-center', name: '健康中心', icon: 'assets/icons/health-center.png', url: 'modules/health-center/index.html' },

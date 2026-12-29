@@ -10,7 +10,7 @@
 //   quad:[{name,icon,color,on,n}x4] 四象限概览计数（含自定义象限名；color=标题色 hex、on=启用；
 //                              按 quadTitles.sort 排序映射 2×2 位置，四象限小组件同序）
 //   quadItems:{q0..q3:[{text,role}]≤6} 按象限分组的未完成待办（旧象限列表小组件，key=原始象限）
-//   wQuad4:{q0..q3:[{id,text,done,time}]≤3} 四象限 2×2 小组件（key=位置，同 quad 顺序；
+//   wQuad4:{q0..q3:[{id,text,done,time}]≤4} 四象限 2×2 小组件（key=位置，同 quad 顺序；
 //                              time=「每天 今天 09:49-10:00」文案，无时间=''；按 xj_widget_cfg.quad 过滤）
 //   wQuad4N:{q0..q3:n}         四象限 2×2 小组件各位置过滤后总数（>显示条数时组件显示「更多」）
 //   todos:[{text,q,role}]≤6    待办速览（未完成，按当前角色偏好过滤）
@@ -418,11 +418,11 @@
     return rows.slice(0, 40).map(wRowOf);
   }
   // 四象限 2×2 小组件数据（2026-12-28）：key=位置（同 quad[] 顺序，非原始象限号），
-  // 每位置按 cfg.quad 过滤排序截断（≤3 条），time 文案 JS 生成（Java 直显，无时间=''隐藏行）
+  // 每位置按 cfg.quad 过滤排序截断（≤4 条），time 文案 JS 生成（Java 直显，无时间=''隐藏行）
   function widgetQuad4(cfg, now) {
     var order = quadOrder(quadMeta());
     var today = ymdStr(now || new Date());
-    var cap = Math.min(3, Math.max(1, parseInt(cfg.count, 10) || 2));
+    var cap = Math.min(4, Math.max(1, parseInt(cfg.count, 10) || 3));
     var all = mtItems().filter(function (it) {
       return it && it.text && cfgRoleMatch(it, cfg.role) && (cfg.showDone || !it.done);
     });
