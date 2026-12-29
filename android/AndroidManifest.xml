@@ -47,6 +47,8 @@
         android:name=".QuadQuickAddActivity"
         android:exported="false"
         android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:taskAffinity="com.zhujiang.xiaojiating.quadadd"
+        android:excludeFromRecents="true"
         android:windowSoftInputMode="adjustResize"/>
   </application>
 </manifest>
