@@ -128,14 +128,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 全部小组件 receiver 清单（saveWidgetData 与深浅色刷新共用） */
+    /** 全部小组件 receiver 清单（saveWidgetData 与深浅色刷新共用；2.1.3 起仅四象限组件） */
     private static Class<?>[] widgetClasses() {
-        return new Class<?>[]{XjtWidgetProvider.class, XjtListWidgetProvider.class,
-                XjtQuadWidgetProvider.class, XjtQuadList0WidgetProvider.class,
-                XjtQuadList1WidgetProvider.class, XjtQuadList2WidgetProvider.class,
-                XjtQuadList3WidgetProvider.class, XjtQuad4WidgetProvider.class, XjtTodayWidgetProvider.class,
-                XjtDueWidgetProvider.class, XjtBelDueWidgetProvider.class,
-                XjtBelQuickWidgetProvider.class, XjtTodoWidgetProvider.class};
+        return new Class<?>[]{XjtQuad4WidgetProvider.class};
     }
 
     @Override
@@ -440,22 +435,22 @@ public class MainActivity extends Activity {
             }
         }
 
-        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面全部实例（12 个 Provider） */
+        /** 主页写入小组件数据（files/widget_data.json）并立即刷新桌面实例（复用 XjtWidgetUtil.saveData） */
         @JavascriptInterface
         public String saveWidgetData(String json) {
-            try {
-                FileOutputStream fos = openFileOutput("widget_data.json", MODE_PRIVATE);
-                fos.write(json.getBytes("UTF-8"));
-                fos.close();
-                // 全部小组件逐一刷新（新增组件记得加进 widgetClasses 清单）
-                Class<?>[] widgets = widgetClasses();
-                for (Class<?> w : widgets) {
-                    w.getMethod("pushUpdate", Context.class).invoke(null, MainActivity.this);
-                }
-                return "ok";
-            } catch (Exception e) {
-                return "widget保存失败：" + e.getMessage();
-            }
+            return XjtWidgetUtil.saveData(MainActivity.this, json);
+        }
+
+        /** JS 调用（memo-todo 模块回放）：读取桌面操作队列（files/widget_ops.json），空返回 "[]" */
+        @JavascriptInterface
+        public String readWidgetOps() {
+            return XjtWidgetUtil.readOps(MainActivity.this);
+        }
+
+        /** JS 调用（memo-todo 模块回放成功后）：清空桌面操作队列 */
+        @JavascriptInterface
+        public String clearWidgetOps() {
+            return XjtWidgetUtil.clearOps(MainActivity.this);
         }
 
         /**

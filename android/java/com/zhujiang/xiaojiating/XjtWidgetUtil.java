@@ -4,22 +4,21 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import java.io.FileOutputStream;
 
 /**
- * 小组件共用静态工具：读缓存 JSON、天数文案、时间格式化、深链 PendingIntent、底部更新时间。
- * 奶油米色风新小组件与旧组件共用同一份 widget_data.json，工具收拢在此避免互相复制粘贴。
+ * 小组件共用静态工具（2.1.3 起桌面仅四象限组件）：深浅色主题、快照读写、深链 PendingIntent、
+ * 桌面直操作支撑——saveData（JS/弹窗共用写快照+刷新）、
+ * widget_ops.json 操作队列（桌面勾选/新增落队列，APP 打开时经 widget-bridge.js 回放）。
  */
 public final class XjtWidgetUtil {
 
@@ -28,13 +27,16 @@ public final class XjtWidgetUtil {
     /** JS 桥写入的数据文件（与 MainActivity.saveWidgetData 约定一致） */
     public static final String DATA_FILE = "widget_data.json";
 
+    /** 桌面直操作队列文件（toggle/add 落队列，memo-todo 模块页打开时回放进 localStorage 后清空） */
+    public static final String OPS_FILE = "widget_ops.json";
+    /** 队列上限：超出丢最旧的（APP 长期未打开的极端兜底，正常远小于此） */
+    private static final int OPS_MAX = 50;
+
     /** 无缓存数据（文件缺失/坏 JSON）时的占位提示 */
     public static final String PLACEHOLDER = "打开「小家庭」同步数据";
 
     /** 深链目标模块目录名（与 assets/www/modules 一致） */
     public static final String MOD_MEMO = "memo-todo";
-    public static final String MOD_CALENDAR = "time-calendar";
-    public static final String MOD_BELONGING = "belonging-mgr";
 
     // ---------- 深浅色主题（req9.1）：8 档背景 + 4 类主题色 ----------
 
@@ -81,9 +83,6 @@ public final class XjtWidgetUtil {
     /** 强调色（＋/⚙ 等操作入口）：亮 #C05A3A / 暗 #E08A6A */
     public static int colorAccent(boolean night) { return night ? 0xFFE08A6A : 0xFFC05A3A; }
 
-    /** 行分隔线色：亮 #E8E0CC / 暗 #3A342E（与布局默认一致，深色时整体换暗线） */
-    public static int colorLine(boolean night) { return night ? 0xFF3A342E : 0xFFE8E0CC; }
-
     // ---------- cfg 读取：一律 opt*，缺失/越界兜底，绝不因缺字段崩溃 ----------
 
     /** 读 cfg.<section>.opacity（1 最透..4 不透明），缺失/越界回落 70% 档=3 */
@@ -94,63 +93,9 @@ public final class XjtWidgetUtil {
         return (op >= 1 && op <= 4) ? op : 3;
     }
 
-    /** 读 cfg.<section>.count，缺失回落 def，并夹到 [1,max]（行数上限由布局决定） */
-    public static int optCount(JSONObject data, String section, int def, int max) {
-        JSONObject cfg = data == null ? null : data.optJSONObject("cfg");
-        JSONObject sec = cfg == null ? null : cfg.optJSONObject(section);
-        int n = sec == null ? 0 : sec.optInt("count", 0);
-        if (n < 1) n = def;
-        return Math.min(n, max);
-    }
+    // ---------- requestCode：PendingIntent 匹配不看 extras，须全应用唯一 ----------
 
-    /** 读 cfg.<section>.showDue（是否显示截止日），缺失默认 true */
-    public static boolean optShowDue(JSONObject data, String section) {
-        JSONObject cfg = data == null ? null : data.optJSONObject("cfg");
-        JSONObject sec = cfg == null ? null : cfg.optJSONObject(section);
-        return sec == null || sec.optBoolean("showDue", true);
-    }
-
-    // ---------- 行渲染 / requestCode（req9.2/9.3） ----------
-
-    /**
-     * 「·M/D」截止徽标：due 形如 2026-12-30；不展示/缺失/解析失败返回空串。
-     */
-    public static String dueBadge(String due, boolean showDue) {
-        if (!showDue || due == null) return "";
-        String[] p = due.split("-");
-        if (p.length < 3) return "";
-        try {
-            return " ·" + Integer.parseInt(p[1]) + "/" + Integer.parseInt(p[2]);
-        } catch (NumberFormatException e) {
-            return "";
-        }
-    }
-
-    /**
-     * 待办行文案：未完成「☐ 文本 ·M/D」；已完成「☑ 文本」（灰显，不带截止日）。
-     * text 缺失/为空返回空串（调用方跳过该行）。
-     */
-    public static String todoRowText(JSONObject e, boolean showDue) {
-        if (e == null) return "";
-        String t = e.optString("text", "");
-        if (t.isEmpty()) return "";
-        boolean done = e.optBoolean("done", false);
-        return (done ? "☑ " : "☐ ") + t + (done ? "" : dueBadge(e.optString("due", ""), showDue));
-    }
-
-    /** 从 wTodo/wQuadList 里顺序取前 max 条非空条目（JS 侧已按配置过滤排序，这里只做防越界截断） */
-    public static JSONArray takeRows(JSONArray arr, int max) {
-        JSONArray out = new JSONArray();
-        if (arr == null) return out;
-        for (int i = 0; i < arr.length() && out.length() < max; i++) {
-            JSONObject e = arr.optJSONObject(i);
-            if (e == null || e.optString("text", "").isEmpty()) continue;
-            out.put(e);
-        }
-        return out;
-    }
-
-    /** 行级 requestCode：100000 + appWidgetId*40 + 行号(0..39)。PendingIntent 匹配不看 extras，须全应用唯一 */
+    /** 行级 requestCode：100000 + appWidgetId*40 + 行号(0..39) */
     public static int reqRow(int appWidgetId, int row) {
         return 100000 + appWidgetId * 40 + row;
     }
@@ -180,44 +125,104 @@ public final class XjtWidgetUtil {
         }
     }
 
-    /** 天数渲染：0→今天、1→明天、负→过 N 天、其余→N 天 */
-    public static String daysText(int days) {
-        if (days == 0) return "今天";
-        if (days == 1) return "明天";
-        if (days < 0) return "过 " + (-days) + " 天";
-        return days + " 天";
-    }
+    // ---------- 桌面直操作（2.1.3）：写快照 / 操作队列 ----------
 
-    /** HH:mm 格式化（pushTs 为 JS 侧 Date.now() 毫秒时间戳） */
-    public static String fmtHHmm(long ts) {
-        return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(ts));
-    }
-
-    /** 底部右侧「HH:mm 更新」；pushTs 缺失（数据缺失/损坏）时隐藏 */
-    public static void setFooter(RemoteViews views, int timeId, JSONObject data) {
-        long ts = data == null ? 0 : data.optLong("pushTs", 0);
-        if (ts > 0) {
-            views.setTextViewText(timeId, fmtHHmm(ts) + " 更新");
-            views.setViewVisibility(timeId, View.VISIBLE);
-        } else {
-            views.setViewVisibility(timeId, View.GONE);
+    /**
+     * 写 widget_data.json 并立即刷新四象限组件（MainActivity 桥与桌面弹窗桥共用）。
+     * 返回 "ok" 或 "widget保存失败：..."（JS 端提示用，与旧桥返回值一致）。
+     */
+    public static String saveData(Context context, String json) {
+        try {
+            FileOutputStream fos = context.openFileOutput(DATA_FILE, Context.MODE_PRIVATE);
+            fos.write(json.getBytes("UTF-8"));
+            fos.close();
+            XjtQuad4WidgetProvider.pushUpdate(context);
+            return "ok";
+        } catch (Exception e) {
+            return "widget保存失败：" + e.getMessage();
         }
     }
 
-    /** 列表行间分隔线：仅相邻两行都可见时显示（行隐藏后避免孤零零一段线） */
-    public static void setSeparators(RemoteViews views, int[] sepIds, boolean[] shown) {
-        for (int s = 0; s < sepIds.length; s++) {
-            boolean both = shown[s] && s + 1 < shown.length && shown[s + 1];
-            views.setViewVisibility(sepIds[s], both ? View.VISIBLE : View.GONE);
+    /**
+     * 桌面勾选直完成：翻转 widget_data.json 里 wQuad4.q0..q3 中该 tid 的 done（渲染快照即时生效）。
+     * 找不到条目（快照过期）返回 false，调用方不落队列不刷新。
+     */
+    public static boolean toggleSnapshotDone(Context context, String tid) {
+        JSONObject data = readData(context);
+        if (data == null || tid == null || tid.isEmpty()) return false;
+        JSONObject w4 = data.optJSONObject("wQuad4");
+        if (w4 == null) return false;
+        for (String q : new String[]{"q0", "q1", "q2", "q3"}) {
+            JSONArray rows = w4.optJSONArray(q);
+            if (rows == null) continue;
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject e = rows.optJSONObject(i);
+                if (e != null && tid.equals(e.optString("id", ""))) {
+                    try {
+                        e.put("done", !e.optBoolean("done", false));
+                    } catch (JSONException ignored) {
+                        return false;
+                    }
+                    return "ok".equals(saveData(context, data.toString()));
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 读操作队列（JSON 数组字符串；文件缺失/坏 JSON 返回 "[]"） */
+    public static String readOps(Context context) {
+        File f = new File(context.getFilesDir(), OPS_FILE);
+        if (!f.exists()) return "[]";
+        try {
+            FileInputStream fis = new FileInputStream(f);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+            fis.close();
+            JSONArray arr = new JSONArray(bos.toString("UTF-8"));
+            return arr.toString();
+        } catch (Exception e) {
+            return "[]";
         }
     }
 
-    /** 列表型小组件空态：显示空态文案并隐藏全部行与分隔线 */
-    public static void showListEmpty(RemoteViews views, int emptyId, String text, int[] rowIds, int[] sepIds) {
-        views.setTextViewText(emptyId, text);
-        views.setViewVisibility(emptyId, View.VISIBLE);
-        for (int id : rowIds) views.setViewVisibility(id, View.GONE);
-        for (int id : sepIds) views.setViewVisibility(id, View.GONE);
+    /** 追加一条操作到队列（超过上限丢最旧的）；失败静默（队列丢失只影响 APP 端回放，不影响桌面显示） */
+    public static void appendOp(Context context, JSONObject op) {
+        try {
+            JSONArray arr;
+            File f = new File(context.getFilesDir(), OPS_FILE);
+            if (f.exists()) {
+                FileInputStream fis = new FileInputStream(f);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
+                fis.close();
+                arr = new JSONArray(bos.toString("UTF-8"));
+            } else {
+                arr = new JSONArray();
+            }
+            arr.put(op);
+            while (arr.length() > OPS_MAX) arr.remove(0);
+            FileOutputStream fos = context.openFileOutput(OPS_FILE, Context.MODE_PRIVATE);
+            fos.write(arr.toString().getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {
+            // 队列写失败：桌面已显示目标状态，APP 端少回放一条，用户下次在 APP 内可见后可手动修正
+        }
+    }
+
+    /** 清空操作队列（回放成功后调用）；返回 "ok"/"err:..."（JS 桥返回值） */
+    public static String clearOps(Context context) {
+        try {
+            File f = new File(context.getFilesDir(), OPS_FILE);
+            if (f.exists() && !f.delete()) return "err:删除失败";
+            return "ok";
+        } catch (Exception e) {
+            return "err:" + e.getMessage();
+        }
     }
 
     /**

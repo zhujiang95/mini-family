@@ -23,6 +23,7 @@ $Www = Join-Path $FpkDir 'app\www'
 if (Test-Path $Www) { Remove-Item $Www -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Www | Out-Null
 Copy-Item (Join-Path $Root 'index.html') $Www -Force
+Copy-Item (Join-Path $Root 'quad-add.html') $Www -Force  # 桌面快捷新增弹窗（四象限组件「＋」）
 Copy-Item (Join-Path $Root 'import.html') $Www -Force   # data import tool page (served at /import.html)
 foreach ($d in @('css', 'js')) {
   $old = Join-Path $Www $d

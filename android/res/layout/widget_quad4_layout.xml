@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 四象限 2×2 交互小组件（2026-12-28，参考截图重做）：
-     标题栏=应用图标+「四象限」+ ＋/⏰/⟳/⚙；下方 2×2 宫格，每格=格头(罗马数字+象限名+计数)
-     + 3 个条目槽位（复选框◯/✓ + 标题单行省略 + 时间行单行省略）+「更多」行 + 空态。
-     点击区域 view 级隔离：复选框→勾选切换；标题/时间→条目详情；格头/更多→四象限页。
+<!-- 四象限 2×2 交互小组件（2.1.3 起唯一桌面组件）：
+     标题栏=应用图标+「四象限」+ ＋/⚙（＋=桌面快捷新增弹窗，⚙=进 APP 组件设置）；下方 2×2 宫格，
+     每格=格头(罗马数字+象限名+计数) + 3 个条目槽位（复选框◯/✓ + 标题单行省略 + 时间行单行省略）
+     +「更多」行 + 空态。点击区域 view 级隔离：复选框→桌面直完成广播；标题/时间→详情或四象限页。
      textColor 为亮色默认值，渲染时 Provider 按系统深浅色覆盖；
      格底 drawable 由 Provider 按深浅色换 widget_q4_c0..3(_dark)；根背景按 cfg.quad.opacity 换 8 档 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -47,31 +47,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:paddingLeft="7dp"
-            android:paddingRight="4dp"
+            android:paddingRight="8dp"
             android:textSize="15sp"
             android:textStyle="bold"
             android:textColor="#C05A3A"
             android:text="＋"/>
-
-        <TextView
-            android:id="@+id/wq4_clock"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingLeft="4dp"
-            android:paddingRight="4dp"
-            android:textSize="12sp"
-            android:textColor="#C05A3A"
-            android:text="⏱"/>
-
-        <TextView
-            android:id="@+id/wq4_refresh"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingLeft="4dp"
-            android:paddingRight="4dp"
-            android:textSize="13sp"
-            android:textColor="#C05A3A"
-            android:text="⟳"/>
 
         <TextView
             android:id="@+id/wq4_cfg"

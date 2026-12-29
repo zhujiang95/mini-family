@@ -1,9 +1,11 @@
 package com.zhujiang.xiaojiating;
 
+import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.SpannableString;
@@ -16,15 +18,19 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 四象限 2×2 交互小组件（2026-12-28，参考截图重做）：
- * 标题栏「📋四象限」+ ＋(wt=quadadd 快捷新增)/⏰(wt=quad 四象限页)/⟳(wt=refresh 刷新)/⚙(wt=quadcfg 组件设置)；
+ * 四象限 2×2 交互小组件（2.1.3 起唯一保留的桌面组件，且支持桌面直操作）：
+ * 标题栏「📋四象限」+ ＋（桌面快捷新增弹窗）/⚙（wt=quadcfg 组件设置，进 APP）；
  * 2×2 宫格四色格底（亮/暗两套 drawable），每格=格头(Ⅰ..Ⅳ+象限名+计数，点击 wt=quad)
  * + 3 槽位(复选框 ◯/✓ + 标题单行省略 + 时间行「每天 今天 09:49-10:00」单行省略)
  * +「更多 N 项 ›」(过滤后总数 > 显示数时) + 空态「暂无事项」/停用象限「已停用」。
  * 数据：quad[]（名称/色/启停/计数，按 quadTitles.sort 排序后的 2×2 位置序）+ wQuad4.{q0..q3}
  * （条目 id/text/done/time，JS 已按 cfg.quad 过滤排序截断）+ wQuad4N（各位置过滤后总数，供「更多」）。
- * 点击区域 view 级隔离：复选框→wt=toggle 仅切换完成；标题/时间→按 cfg.quad.click（detail=openitem
- * 详情编辑 / quad=四象限页）；已完成标题删除线置灰（Spannable 跨进程保留）。
+ * 桌面直操作（不进 APP）：
+ *   复选框 → 广播 ACTION_TOGGLE → 翻转 widget_data.json 快照 done（立即删除线）+
+ *   追加 widget_ops.json 操作队列，APP 打开时由 widget-bridge.js 回放进 localStorage；
+ *   ＋ → QuadQuickAddActivity 半透明弹窗内新增，同样落快照与队列。
+ * 点击区域 view 级隔离：标题/时间→按 cfg.quad.click（detail=openitem 详情编辑 / quad=四象限页）；
+ * 已完成标题删除线置灰（Spannable 跨进程保留）。
  * 尺寸适配 onAppWidgetOptionsChanged：宽 <310dp 每格 1 条、<430dp 2 条、否则按配置(≤3)；
  * 高度不足时同步压缩条数（时间行随条数隐藏）。
  */
@@ -33,11 +39,12 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
     /** 每格条目槽位数（与布局 wq4_r{c}{s} 对应） */
     private static final int MAX_SLOTS = 3;
 
-    /** 按钮requestCode 序号：0=标题 1=⏰ 2=＋ 3=⟳ 4=⚙ */
+    /** 复选框桌面直完成的自定义广播 action（onReceive 处理，不经 APP 界面） */
+    public static final String ACTION_TOGGLE = "com.zhujiang.xiaojiating.action.WQ4_TOGGLE";
+
+    /** 按钮requestCode 序号：0=标题 2=＋ 4=⚙（1/3 已随 ⏰/⟳ 按钮移除，保留原编码间距） */
     private static final int BTN_TITLE = 0;
-    private static final int BTN_CLOCK = 1;
     private static final int BTN_ADD = 2;
-    private static final int BTN_REFRESH = 3;
     private static final int BTN_CFG = 4;
 
     /** quad 数组缺失时的象限名/序号兜底 */
@@ -79,6 +86,48 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         pushUpdate(context);
     }
 
+    /**
+     * 桌面直完成广播（ACTION_TOGGLE，extra tid）：翻转渲染快照该条目的 done（组件立即显示
+     * 删除线/取消），并追加操作队列待 APP 打开时回放进 localStorage。重复事项只标完成，
+     * 下一次执行日的生成留给 APP 回放（store.itemToggle 逻辑）。
+     */
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent); // APPWIDGET_UPDATE 等系统 action 交回默认处理
+        if (!ACTION_TOGGLE.equals(intent.getAction())) return;
+        String tid = intent.getStringExtra("tid");
+        if (XjtWidgetUtil.toggleSnapshotDone(context, tid)) {
+            JSONObject op = new JSONObject();
+            try {
+                // done 取快照翻转后的目标态（toggleSnapshotDone 已翻过，从快照读回）
+                JSONObject data = XjtWidgetUtil.readData(context);
+                boolean done = false;
+                if (data != null) {
+                    JSONObject w4 = data.optJSONObject("wQuad4");
+                    outer:
+                    for (String q : new String[]{"q0", "q1", "q2", "q3"}) {
+                        JSONArray rows = w4 == null ? null : w4.optJSONArray(q);
+                        for (int i = 0; rows != null && i < rows.length(); i++) {
+                            JSONObject e = rows.optJSONObject(i);
+                            if (e != null && tid.equals(e.optString("id", ""))) {
+                                done = e.optBoolean("done", false);
+                                break outer;
+                            }
+                        }
+                    }
+                }
+                op.put("op", "toggle");
+                op.put("tid", tid);
+                op.put("done", done);
+                op.put("ts", System.currentTimeMillis());
+            } catch (Exception ignored) {
+                // 队列条目组装失败：快照已翻转（桌面显示正确），仅 APP 端少回放一次
+            }
+            XjtWidgetUtil.appendOp(context, op);
+            pushUpdate(context);
+        }
+    }
+
     /** 全量刷新全部实例（requestCode 含 widgetId，需逐实例组装） */
     public static void pushUpdate(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -86,6 +135,23 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         for (int id : ids) {
             manager.updateAppWidget(id, buildViews(context, id, null));
         }
+    }
+
+    /** ＋ 按钮：打开桌面快捷新增弹窗（QuadQuickAddActivity 半透明浮层，不进 APP） */
+    static PendingIntent openQuickAdd(Context context, int requestCode) {
+        Intent i = new Intent(context, QuadQuickAddActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_HISTORY);
+        return PendingIntent.getActivity(context, requestCode, i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** 复选框：桌面直完成广播（onReceive 翻快照+落队列，不跳 APP） */
+    static PendingIntent togglePendingIntent(Context context, String tid, int requestCode) {
+        Intent i = new Intent(ACTION_TOGGLE);
+        i.setComponent(new ComponentName(context, XjtQuad4WidgetProvider.class));
+        i.putExtra("tid", tid);
+        return PendingIntent.getBroadcast(context, requestCode, i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     /** 组装单实例视图 */
@@ -96,21 +162,15 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         boolean night = XjtWidgetUtil.isNight(context);
         XjtWidgetUtil.applyBg(views, R.id.wq4_root, night, XjtWidgetUtil.optOpacity(data, "quad"));
 
-        // 标题栏：标题/⏰→四象限页；＋→快捷新增（预设象限 1）；⟳→刷新；⚙→组件设置
+        // 标题栏：标题→四象限页；＋→桌面快捷新增弹窗；⚙→组件设置（进 APP）
         views.setOnClickPendingIntent(R.id.wq4_title, XjtWidgetUtil.openMain(context,
                 XjtWidgetUtil.MOD_MEMO, "wt=quad", XjtWidgetUtil.reqBtn(appWidgetId, BTN_TITLE)));
-        views.setOnClickPendingIntent(R.id.wq4_clock, XjtWidgetUtil.openMain(context,
-                XjtWidgetUtil.MOD_MEMO, "wt=quad", XjtWidgetUtil.reqBtn(appWidgetId, BTN_CLOCK)));
-        views.setOnClickPendingIntent(R.id.wq4_add, XjtWidgetUtil.openMain(context,
-                XjtWidgetUtil.MOD_MEMO, "wt=quadadd&q=1", XjtWidgetUtil.reqBtn(appWidgetId, BTN_ADD)));
-        views.setOnClickPendingIntent(R.id.wq4_refresh, XjtWidgetUtil.openMain(context,
-                XjtWidgetUtil.MOD_MEMO, "wt=refresh", XjtWidgetUtil.reqBtn(appWidgetId, BTN_REFRESH)));
+        views.setOnClickPendingIntent(R.id.wq4_add, openQuickAdd(context,
+                XjtWidgetUtil.reqBtn(appWidgetId, BTN_ADD)));
         views.setOnClickPendingIntent(R.id.wq4_cfg, XjtWidgetUtil.openMain(context,
                 XjtWidgetUtil.MOD_MEMO, "wt=quadcfg", XjtWidgetUtil.reqBtn(appWidgetId, BTN_CFG)));
         views.setTextColor(R.id.wq4_title, XjtWidgetUtil.colorTitle(night));
         views.setTextColor(R.id.wq4_add, XjtWidgetUtil.colorAccent(night));
-        views.setTextColor(R.id.wq4_clock, XjtWidgetUtil.colorAccent(night));
-        views.setTextColor(R.id.wq4_refresh, XjtWidgetUtil.colorAccent(night));
         views.setTextColor(R.id.wq4_cfg, XjtWidgetUtil.colorAccent(night));
 
         if (data == null) {
@@ -211,10 +271,9 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
             views.setTextColor(tId, done ? XjtWidgetUtil.colorSecondary(night) : XjtWidgetUtil.colorBody(night));
             views.setViewVisibility(rowId, View.VISIBLE);
             shown++;
-            // 复选框仅切换完成状态（不触发详情跳转）；标题/时间按配置进详情或四象限页
+            // 复选框桌面直完成（不触发详情跳转、不进 APP）；标题/时间按配置进详情或四象限页
             String tid = e.optString("id", "");
-            views.setOnClickPendingIntent(cbId, XjtWidgetUtil.openMain(context,
-                    XjtWidgetUtil.MOD_MEMO, "wt=toggle&tid=" + tid,
+            views.setOnClickPendingIntent(cbId, togglePendingIntent(context, tid,
                     XjtWidgetUtil.reqRow(appWidgetId, c * 7 + s * 2)));
             views.setOnClickPendingIntent(tId, XjtWidgetUtil.openMain(context,
                     XjtWidgetUtil.MOD_MEMO,

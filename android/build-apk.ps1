@@ -23,6 +23,7 @@ $Assets = Join-Path $Out 'assets\www'
 if (Test-Path $Assets) { Remove-Item $Assets -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $Assets | Out-Null
 Copy-Item (Join-Path $Proj 'index.html') $Assets -Force
+Copy-Item (Join-Path $Proj 'quad-add.html') $Assets -Force   # 桌面快捷新增弹窗（四象限组件「＋」）
 # delete-then-copy to avoid css/css, js/js nesting leftovers (assets holds dock icons)
 foreach ($d in @('assets', 'css', 'js')) {
   $old = Join-Path $Assets $d

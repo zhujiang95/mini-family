@@ -1,0 +1,82 @@
+package com.zhujiang.xiaojiating;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.Window;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+/**
+ * 桌面快捷新增弹窗（四象限组件「＋」，2026-12-29 桌面直操作）：
+ * 半透明主题浮在当前桌面上方，内嵌 WebView 加载 assets/www/quad-add.html
+ * （复用 roles.js + memo-todo store.js + widget-data.js，与 APP 同一份 localStorage），
+ * 输入标题/选象限/选角色/设简单时间后保存：
+ *   1. store.itemAdd/itemSetTime 写入 localStorage（单一数据源，等 APP 内同款写入路径）；
+ *   2. AndroidBridge.saveWidgetData 重建 widget_data.json 快照并刷新桌面组件（立即可见）；
+ *   3. AndroidBridge.appendWidgetOp 把 add 操作落入 widget_ops.json 队列，
+ *      APP 打开时 widget-bridge.js 回放（本 Activity 的 WebView 与 APP 同 localStorage，
+ *      实际上数据已就地写入，队列主要为「多设备同步标记 dirty 后统一推送」兜底）；
+ *   4. closePopup 结束浮层回到桌面。
+ * NO_HISTORY：从桌面按返回/完成即 finish，不留在任务栈里。
+ */
+public class QuadQuickAddActivity extends Activity {
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // 半透明浮层：不设内容视图背景，WebView 页面自身透明底 + 底部卡片
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        WebView webView = new WebView(this);
+        setContentView(webView);
+
+        WebSettings s = webView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true); // 与 MainActivity 的 WebView 共享 localStorage（同 origin）
+        webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        webView.setWebViewClient(new WebViewClient());
+        webView.loadUrl("file:///android_asset/www/quad-add.html");
+    }
+
+    /** JS 桥：能力与 MainActivity 的 NativeBridge 对齐（写快照/队列），另加弹层关闭 */
+    public class Bridge {
+
+        /** 重建小组件快照并刷新桌面实例（quad-add.html 保存后调用） */
+        @JavascriptInterface
+        public String saveWidgetData(String json) {
+            return XjtWidgetUtil.saveData(QuadQuickAddActivity.this, json);
+        }
+
+        /** 追加一条 add 操作到 widget_ops.json 队列（json = {op,text,q,roleId,time,ts}） */
+        @JavascriptInterface
+        public String appendWidgetOp(String json) {
+            try {
+                XjtWidgetUtil.appendOp(QuadQuickAddActivity.this, new org.json.JSONObject(json));
+                return "ok";
+            } catch (Exception e) {
+                return "err:" + e.getMessage();
+            }
+        }
+
+        /** 保存/取消完成：toast 后关闭浮层回桌面（主线程弹 toast） */
+        @JavascriptInterface
+        public void closePopup(final String msg) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (msg != null && !msg.isEmpty()) {
+                        Toast.makeText(QuadQuickAddActivity.this, msg, Toast.LENGTH_SHORT).show();
+                    }
+                    finish();
+                }
+            });
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        super.onBackPressed(); // 取消即关闭浮层
+    }
+}

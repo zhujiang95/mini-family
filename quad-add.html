@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>快速记录</title>
+<!-- 桌面快捷新增弹窗（四象限小组件「＋」）：
+     由 QuadQuickAddActivity 半透明 WebView 加载，与 APP 共享同一份 localStorage；
+     复用 roles.js（全局角色）+ memo-todo store.js（清单/条目写入）+ widget-data.js（快照推送），
+     保存路径与 APP 内快速记录面板完全一致（store.itemAdd/itemSetTime）。
+     本页不加载 sync.js：弹窗写入置 dirty 标记，APP 打开时同步轮询自动补推。 -->
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; background: transparent; }
+  body {
+    display: flex; align-items: flex-end; justify-content: center;
+    font-family: -apple-system, "HarmonyOS Sans", "MiSans", sans-serif;
+    font-size: 14px; color: #25332b;
+    background: rgba(20,30,24,.42);
+  }
+  @media (prefers-color-scheme: dark) {
+    body { color: #dce6df; background: rgba(8,14,11,.55); }
+    .sheet { background: #1d2822 !important; }
+    .sub, .tip { color: #8fa096 !important; }
+    .field label { color: #a8b8ad !important; }
+    input, select { background: #26332b !important; border-color: #35443a !important; color: #dce6df !important; color-scheme: dark; }
+    .chip { background: #26332b !important; border-color: #35443a !important; color: #dce6df !important; }
+    .ent button { background: #26332b !important; border-color: #35443a !important; color: #dce6df !important; }
+    .chip.on { background: #2f5a44 !important; border-color: #3d7f5f !important; color: #fff !important; }
+    .btn-cancel { background: #26332b !important; border-color: #35443a !important; color: #dce6df !important; }
+    .tpanel { background: #22302a !important; }
+  }
+  .sheet {
+    width: 100%; max-width: 430px; background: #fcfefa;
+    border-radius: 20px 20px 0 0; padding: 16px 16px calc(14px + env(safe-area-inset-bottom));
+    max-height: 86vh; overflow-y: auto;
+  }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .head b { font-size: 15px; }
+  .x { border: none; background: none; font-size: 15px; color: #8fa096; padding: 4px 8px; }
+  input[type=text] {
+    width: 100%; border: 1px solid #dde7dd; border-radius: 12px; padding: 12px;
+    font-size: 15px; background: #eff3ec; color: #25332b; outline: none;
+  }
+  .ent { display: flex; gap: 8px; margin-top: 10px; }
+  .ent button {
+    flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px;
+    border: 1px solid #dde7dd; background: #eff3ec; color: #25332b;
+    border-radius: 12px; padding: 9px 6px; font-size: 13px; max-width: 46%;
+  }
+  .ent b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tpanel {
+    margin-top: 8px; background: #f2f6f0; border-radius: 12px; padding: 10px;
+    display: none; flex-direction: column; gap: 8px;
+  }
+  .tpanel.open { display: flex; }
+  .trow { display: flex; gap: 8px; }
+  .trow > * { flex: 1; min-width: 0; }
+  input[type=date], input[type=time], select {
+    width: 100%; border: 1px solid #dde7dd; border-radius: 10px; padding: 8px;
+    font-size: 13px; background: #fff; color: #25332b; color-scheme: light;
+  }
+  .field { margin-top: 10px; }
+  .field label { display: block; font-size: 12px; color: #5c6e63; margin-bottom: 5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    border: 1px solid #dde7dd; background: #eff3ec; color: #25332b;
+    border-radius: 999px; padding: 7px 12px; font-size: 13px;
+    white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  }
+  .chip.on { background: #3d7f5f; border-color: #3d7f5f; color: #fff; }
+  .c0.on { background: #b5544a; border-color: #b5544a; }
+  .c2.on { background: #4a6fa5; border-color: #4a6fa5; }
+  .c3.on { background: #4e8a66; border-color: #4e8a66; }
+  .foot { display: flex; gap: 10px; margin-top: 12px; }
+  .foot button { flex: 1; padding: 12px 0; border-radius: 12px; font-size: 14px; border: 1px solid #dde7dd; }
+  .btn-cancel { background: #eff3ec; color: #25332b; }
+  .btn-save { background: #3d7f5f; border-color: #3d7f5f; color: #fff; font-weight: 600; }
+  .btn-save:disabled { opacity: .55; }
+  .tip { margin-top: 8px; font-size: 11px; color: #8fa096; text-align: center; line-height: 1.5; }
+  #toast {
+    position: fixed; left: 50%; bottom: 24vh; transform: translateX(-50%);
+    background: rgba(30,42,35,.92); color: #fff; padding: 9px 16px; border-radius: 999px;
+    font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="head"><b>快速记录</b><button type="button" class="x" id="btnX">✕</button></div>
+    <input type="text" id="qaText" maxlength="100" placeholder="把事情记录下来~" autocomplete="off">
+    <div class="ent">
+      <button type="button" id="btnTime"><span>🕐</span><b id="timeLabel">设置时间</b></button>
+    </div>
+    <div class="tpanel" id="tpanel">
+      <div class="trow">
+        <input type="date" id="qaDate">
+        <input type="time" id="qaTime">
+      </div>
+      <div class="trow">
+        <select id="qaRep">
+          <option value="">不重复</option>
+          <option value="daily">每天</option>
+          <option value="weekly">每周</option>
+          <option value="monthly">每月</option>
+          <option value="yearly">每年</option>
+        </select>
+        <button type="button" class="chip" id="btnClearTime" style="flex:0 0 auto">清除时间</button>
+      </div>
+    </div>
+    <div class="field"><label>四象限 · 重要程度</label><div class="chips" id="quadChips"></div></div>
+    <div class="field" id="roleField" style="display:none"><label>角色</label><div class="chips" id="roleChips"></div></div>
+    <div class="foot">
+      <button type="button" class="btn-cancel" id="btnCancel">取消</button>
+      <button type="button" class="btn-save" id="btnSave">保存</button>
+    </div>
+    <div class="tip">保存到第一个清单，备注 / 时段 / 语音等进 APP 在条目详情补充</div>
+  </div>
+  <div id="toast"></div>
+  <script src="js/roles.js?v=1.0.0"></script>
+  <script src="modules/memo-todo/js/store.js?v=20261229"></script>
+  <script src="js/widget-data.js?v=1.0.0"></script>
+  <script>
+  (function () {
+    'use strict';
+    var S = window.MT && MT.store;
+    if (!S) { errClose('数据组件未就绪，请从 APP 内添加'); return; }
+
+    var NUM = ['Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ'];
+    var pickedQ = 1, pickedRole = '';
+    var listId = '';
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function toast(msg) {
+      var t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(function () { t.classList.remove('show'); }, 1800);
+    }
+    function errClose(msg) { try { AndroidBridge.closePopup(msg); } catch (e) { /* 独立预览 */ } }
+
+    // 确保至少有一个清单（与 APP 内快速记录 sheetAddQuadItem 同口径）
+    if (!S.lists.length) S.listAdd('快捷添加', '📋');
+    listId = S.lists.length ? S.lists[0].id : '';
+
+    // ---------- 四象限 chips（按 sort 排序 + 自定义标题，与组件格头一致） ----------
+    function paintQuads() {
+      var order = S.quadOrder ? S.quadOrder() : [0, 1, 2, 3];
+      $('quadChips').innerHTML = order.map(function (q) {
+        return '<button type="button" data-q="' + q + '" class="chip c' + q +
+          (pickedQ === q ? ' on' : '') + '">' + NUM[q] + ' · ' + esc(S.quadTitle(q)) +
+          (pickedQ === q ? ' ✓' : '') + '</button>';
+      }).join('');
+    }
+    $('quadChips').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-q]');
+      if (!b) return;
+      pickedQ = +b.dataset.q;
+      paintQuads();
+    });
+
+    // ---------- 角色 chips（未分配 + 全局角色；无角色隐藏整行） ----------
+    function roles() {
+      try { return (window.XJRoles ? XJRoles.list(true) : []) || []; } catch (e) { return []; }
+    }
+    function paintRoles() {
+      var rs = roles();
+      if (!rs.length) { $('roleField').style.display = 'none'; return; }
+      $('roleField').style.display = '';
+      var html = '<button type="button" data-rid="" class="chip' + (pickedRole === '' ? ' on' : '') +
+        '">未分配' + (pickedRole === '' ? ' ✓' : '') + '</button>';
+      rs.forEach(function (r) {
+        if (!r || !r.name || r.del) return;
+        html += '<button type="button" data-rid="' + esc(r.id) + '" class="chip' +
+          (pickedRole === r.id ? ' on' : '') + '">' + esc(r.name) + (pickedRole === r.id ? ' ✓' : '') + '</button>';
+      });
+      $('roleChips').innerHTML = html;
+    }
+    $('roleChips').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-rid]');
+      if (!b) return;
+      pickedRole = b.dataset.rid;
+      paintRoles();
+    });
+
+    // ---------- 简易时间（日期 + 时刻 + 重复；时段/农历等完整能力进 APP 编辑） ----------
+    $('btnTime').addEventListener('click', function () { $('tpanel').classList.toggle('open'); });
+    $('btnClearTime').addEventListener('click', function () {
+      $('qaDate').value = ''; $('qaTime').value = ''; $('qaRep').value = '';
+      paintTimeLabel();
+    });
+    ['qaDate', 'qaTime', 'qaRep'].forEach(function (id) {
+      $(id).addEventListener('change', paintTimeLabel);
+    });
+    function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
+    function paintTimeLabel() {
+      var d = $('qaDate').value, t = $('qaTime').value, rep = $('qaRep').value;
+      if (!d && !t && !rep) { $('timeLabel').textContent = '设置时间'; return; }
+      var parts = [];
+      if (rep === 'daily') parts.push('每天');
+      else if (rep === 'weekly') parts.push('每周');
+      else if (rep === 'monthly') parts.push('每月');
+      else if (rep === 'yearly') parts.push('每年');
+      if (d) {
+        var p = d.split('-');
+        parts.push(+p[1] + '/' + +p[2]);
+      }
+      if (t) parts.push(t);
+      $('timeLabel').textContent = parts.join(' ') || '已设置';
+    }
+    function readTime() {
+      var d = $('qaDate').value, t = $('qaTime').value, rep = $('qaRep').value;
+      if (!d && !t && !rep) return null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) d = '';
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t || '')) t = '';
+      return { due: d, tmode: t ? 'point' : '', st: t, et: '', rep: rep || '' };
+    }
+
+    // ---------- 保存：与 APP 快速记录同路径（itemAdd + itemSetTime） ----------
+    function save() {
+      var t = $('qaText').value.trim();
+      if (!t) { toast('先写下要做的事~'); return; }
+      if (!listId) { toast('清单不可用，请从 APP 内添加'); return; }
+      S.itemAdd(listId, t, pickedQ, pickedRole);
+      var l = S.list(listId);
+      var nid = (l && l.items.length) ? l.items[l.items.length - 1].id : '';
+      var time = readTime();
+      if (time && nid) S.itemSetTime(listId, nid, time);
+      // 幂等队列：APP 打开回放时按 id 已存在跳过；仅作 localStorage 被远端覆盖时的补写保险
+      try {
+        AndroidBridge.appendWidgetOp(JSON.stringify({
+          op: 'add', id: nid, text: t, q: pickedQ, roleId: pickedRole,
+          time: time, ts: Date.now()
+        }));
+      } catch (e) { /* 队列失败不影响已写入的数据 */ }
+      // 重建快照并刷新桌面组件，然后关闭弹窗回桌面
+      try {
+        if (window.XJWidget && XJWidget.push) XJWidget.push();
+        AndroidBridge.closePopup('已添加到「' + S.quadTitle(pickedQ) + '」');
+      } catch (e2) {
+        toast('已添加（组件刷新失败，打开 APP 后生效）');
+      }
+    }
+    $('btnSave').addEventListener('click', save);
+    $('qaText').addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); });
+    $('btnCancel').addEventListener('click', function () { errClose(''); });
+    $('btnX').addEventListener('click', function () { errClose(''); });
+
+    paintQuads();
+    paintRoles();
+    paintTimeLabel();
+    setTimeout(function () { $('qaText').focus(); }, 350); // 等 WebView 弹层动画就绪再唤起键盘
+  })();
+  </script>
+</body>
+</html>
