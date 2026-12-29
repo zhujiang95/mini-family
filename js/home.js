@@ -570,6 +570,10 @@
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
     resetImportBtn();
+    $('roles-panel').classList.add('hidden'); // 角色面板恢复折叠
+    $('btn-roles-open').textContent = '展开管理角色';
+    roleEditId = null; disarmDel();
+    renderRolesPanel();
     $('mask').classList.remove('hidden');
     $('settings-sheet').classList.remove('hidden');
   }
@@ -614,6 +618,140 @@
       $('test-result').textContent = r.ok ? '连接成功' : '失败：' + r.err;
       if (!r.ok) XJ.setServer(backup); // 测试失败还原旧值
     });
+  }
+
+  // ---------- 角色管理（设置弹层内嵌面板；全局成员角色，模块页只引用不管理） ----------
+  // 数据在 js/roles.js（window.XJRoles，sys.roles 分区同步）；改名/停用/排序/删除
+  // 即改即存，所有模块（备忘待办/家当归属）经 XJRoles 解析展示自动跟随。
+  let roleEditId = null;         // 行内改名中的角色 id
+  let roleAddColor = null;       // 新增色选（null = 首选色）
+  let delArm = { id: null, timer: null }; // 删除二击确认（3 秒未二击自动还原）
+
+  // 角色被引用条数（家当 member + 待办 roleId，只读统计供删除提示；解析失败忽略）
+  function roleRefCount(id) {
+    let n = 0, arr;
+    try {
+      arr = JSON.parse(localStorage.getItem('bl_items_v1') || '[]');
+      (Array.isArray(arr) ? arr : []).forEach(it => {
+        if (it && !it.del && it.member === id && (it.key || '') !== 'medicine') n++;
+      });
+    } catch (e) { /* 家当数据不在本机：忽略 */ }
+    try {
+      arr = JSON.parse(localStorage.getItem('mt_lists_v1') || '[]');
+      (Array.isArray(arr) ? arr : []).forEach(l =>
+        ((l && l.items) || []).forEach(it => { if (it && it.roleId === id) n++; }));
+    } catch (e) { /* 待办数据不在本机：忽略 */ }
+    return n;
+  }
+
+  function disarmDel() {
+    if (delArm.timer) clearTimeout(delArm.timer);
+    delArm.id = null; delArm.timer = null;
+  }
+
+  function renderRoleColors() {
+    const box = $('role-colors');
+    if (!box) return;
+    const sel = roleAddColor || XJRoles.colors[0];
+    box.innerHTML = XJRoles.colors.map(c =>
+      '<i data-c="' + c + '" class="' + (c === sel ? 'sel' : '') + '" style="background:' + c + '"></i>'
+    ).join('');
+  }
+
+  function renderRolesPanel() {
+    const panel = $('roles-panel');
+    const list = $('roles-list');
+    if (!list || panel.classList.contains('hidden')) return;
+    const roles = XJRoles.list(true);
+    if (!roles.length) {
+      list.innerHTML = '<div class="roles-tip">还没有角色，用下方表单添加第一个家庭成员。</div>';
+      renderRoleColors();
+      return;
+    }
+    list.innerHTML = roles.map(r => {
+      if (roleEditId === r.id) {
+        return '<div class="role-row" data-rid="' + r.id + '">' +
+          '<input id="role-edit-inp" value="' + esc(r.name) + '" maxlength="20">' +
+          '<button class="mini-btn wide" data-roleact="save" data-rid="' + r.id + '">保存</button>' +
+          '<button class="mini-btn wide" data-roleact="cancel">取消</button></div>';
+      }
+      const refs = roleRefCount(r.id);
+      return '<div class="role-row" data-rid="' + r.id + '">' +
+        '<span class="role-dot" style="background:' + r.color + '"></span>' +
+        '<span class="role-name" data-roleact="edit" data-rid="' + r.id + '" title="点击改名">' + esc(r.name) + '</span>' +
+        (r.on ? '' : '<span class="role-off-tag">已停用</span>') +
+        (refs ? '<span class="role-ref">' + refs + ' 条引用</span>' : '') +
+        '<button class="mini-btn" data-roleact="up" data-rid="' + r.id + '">↑</button>' +
+        '<button class="mini-btn" data-roleact="down" data-rid="' + r.id + '">↓</button>' +
+        '<button class="mini-btn wide" data-roleact="on" data-rid="' + r.id + '">' + (r.on ? '停用' : '启用') + '</button>' +
+        '<button class="mini-btn' + (delArm.id === r.id ? ' wide confirm-del' : '') + '" data-roleact="del" data-rid="' + r.id + '">' + (delArm.id === r.id ? '确认?' : '✕') + '</button>' +
+        '</div>';
+    }).join('');
+    renderRoleColors();
+  }
+
+  function bindRoles() {
+    $('btn-roles-open').addEventListener('click', () => {
+      const p = $('roles-panel');
+      p.classList.toggle('hidden');
+      $('btn-roles-open').textContent = p.classList.contains('hidden') ? '展开管理角色' : '收起';
+      roleEditId = null; disarmDel();
+      renderRolesPanel();
+    });
+    $('roles-list').addEventListener('click', e => {
+      const btn = e.target.closest('[data-roleact]');
+      if (!btn) return;
+      const act = btn.dataset.roleact;
+      const rid = btn.dataset.rid;
+      if (act === 'edit') {
+        roleEditId = rid; disarmDel(); renderRolesPanel();
+        const inp = $('role-edit-inp');
+        if (inp) { inp.focus(); inp.select(); }
+      } else if (act === 'cancel') {
+        roleEditId = null; renderRolesPanel();
+      } else if (act === 'save') {
+        const inp = $('role-edit-inp');
+        const v = inp ? inp.value.trim() : '';
+        if (!v) { toast('名称不能为空'); return; }
+        const dup = XJRoles.byName(v);
+        if (dup && dup.id !== rid) { toast('「' + v + '」已存在'); return; }
+        XJRoles.update(rid, { name: v });
+        roleEditId = null;
+        toast('已保存，全模块同步生效');
+      } else if (act === 'up') XJRoles.move(rid, -1);
+      else if (act === 'down') XJRoles.move(rid, 1);
+      else if (act === 'on') {
+        const r = XJRoles.byId(rid);
+        XJRoles.update(rid, { on: r ? !r.on : 1 });
+      } else if (act === 'del') {
+        if (delArm.id !== rid) { // 第一击：武装确认，3 秒后自动还原
+          disarmDel();
+          delArm.id = rid;
+          delArm.timer = setTimeout(() => { disarmDel(); renderRolesPanel(); }, 3000);
+          renderRolesPanel();
+          return;
+        }
+        const n = roleRefCount(rid);
+        XJRoles.remove(rid);
+        disarmDel(); roleEditId = null;
+        toast(n ? '已删除，' + n + ' 条记录将显示原快照或「未定义」' : '已删除');
+      }
+    });
+    $('role-colors').addEventListener('click', e => {
+      const i = e.target.closest('i[data-c]');
+      if (!i) return;
+      roleAddColor = i.dataset.c;
+      renderRoleColors();
+    });
+    $('btn-role-add').addEventListener('click', () => {
+      const inp = $('inp-role-name');
+      const name = inp.value.trim();
+      if (!name) { toast('请输入角色名称'); return; }
+      if (!XJRoles.add(name, roleAddColor)) { toast('该角色已存在'); return; }
+      inp.value = '';
+      toast('已添加，全模块同步生效');
+    });
+    XJRoles.addListener(renderRolesPanel); // 远端同步落地时刷新面板
   }
 
   // ---------- 软件更新（NAS 端热更新，走 server.py /api/ota/*） ----------
@@ -923,6 +1061,7 @@
     $('btn-import').addEventListener('click', pickBackupFile);
     $('inp-backup').addEventListener('change', onBackupFile);
     bindOta(); // NAS 端热更新按钮（检查/应用/进度轮询）
+    bindRoles(); // 全局角色管理面板（设置弹层内嵌）
     $('mask').addEventListener('click', closeSettings);
     setInterval(renderDate, 60000); // 跨天时刷新日期/农历/黄历
     // 从模块页返回/切回前台时刷新角标与倒计时；其他标签页写入 localStorage 时也刷新

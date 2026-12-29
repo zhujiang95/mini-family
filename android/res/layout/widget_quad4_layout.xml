@@ -1,0 +1,418 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 四象限 2×2 交互小组件（2026-12-28，参考截图重做）：
+     标题栏=应用图标+「四象限」+ ＋/⏰/⟳/⚙；下方 2×2 宫格，每格=格头(罗马数字+象限名+计数)
+     + 3 个条目槽位（复选框◯/✓ + 标题单行省略 + 时间行单行省略）+「更多」行 + 空态。
+     点击区域 view 级隔离：复选框→勾选切换；标题/时间→条目详情；格头/更多→四象限页。
+     textColor 为亮色默认值，渲染时 Provider 按系统深浅色覆盖；
+     格底 drawable 由 Provider 按深浅色换 widget_q4_c0..3(_dark)；根背景按 cfg.quad.opacity 换 8 档 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wq4_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg_light_70"
+    android:padding="10dp">
+
+    <!-- 标题栏 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/wq4_icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="14sp"
+            android:text="📋"/>
+
+        <TextView
+            android:id="@+id/wq4_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="4dp"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#3A3630"
+            android:text="四象限"/>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"/>
+
+        <TextView
+            android:id="@+id/wq4_add"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="7dp"
+            android:paddingRight="4dp"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:textColor="#C05A3A"
+            android:text="＋"/>
+
+        <TextView
+            android:id="@+id/wq4_clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:textSize="12sp"
+            android:textColor="#C05A3A"
+            android:text="⏱"/>
+
+        <TextView
+            android:id="@+id/wq4_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:textSize="13sp"
+            android:textColor="#C05A3A"
+            android:text="⟳"/>
+
+        <TextView
+            android:id="@+id/wq4_cfg"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:textSize="12sp"
+            android:textColor="#C05A3A"
+            android:text="⚙"/>
+    </LinearLayout>
+
+    <!-- 宫格第一行：格 0 / 格 1 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal"
+        android:baselineAligned="false">
+
+        <LinearLayout
+            android:id="@+id/wq4_cell0"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:background="@drawable/widget_q4_c0"
+            android:padding="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/wq4_h0"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:textColor="#C05A4A"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="Ⅰ 重要且紧急"/>
+
+                <TextView
+                    android:id="@+id/wq4_n0"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="4dp"
+                    android:textSize="11sp"
+                    android:textColor="#8A8276"
+                    android:text="0"/>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wq4_r00" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb00" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#C05A4A" android:text="○"/>
+                <TextView android:id="@+id/wq4_t00" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m00" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r01" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb01" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#C05A4A" android:text="○"/>
+                <TextView android:id="@+id/wq4_t01" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m01" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r02" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb02" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#C05A4A" android:text="○"/>
+                <TextView android:id="@+id/wq4_t02" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m02" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_more0"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:textSize="10sp"
+                android:textColor="#C05A4A"
+                android:visibility="gone"
+                android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_e0"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textSize="11sp"
+                android:textColor="#8A8276"
+                android:visibility="gone"
+                android:text=""/>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="6dp"
+            android:layout_height="match_parent"/>
+
+        <LinearLayout
+            android:id="@+id/wq4_cell1"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:background="@drawable/widget_q4_c1"
+            android:padding="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/wq4_h1"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:textColor="#A87F35"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="Ⅱ 重要不紧急"/>
+
+                <TextView
+                    android:id="@+id/wq4_n1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="4dp"
+                    android:textSize="11sp"
+                    android:textColor="#8A8276"
+                    android:text="0"/>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wq4_r10" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb10" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#A87F35" android:text="○"/>
+                <TextView android:id="@+id/wq4_t10" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m10" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r11" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb11" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#A87F35" android:text="○"/>
+                <TextView android:id="@+id/wq4_t11" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m11" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r12" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb12" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#A87F35" android:text="○"/>
+                <TextView android:id="@+id/wq4_t12" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m12" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_more1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:textSize="10sp"
+                android:textColor="#A87F35"
+                android:visibility="gone"
+                android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_e1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textSize="11sp"
+                android:textColor="#8A8276"
+                android:visibility="gone"
+                android:text=""/>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 宫格第二行：格 2 / 格 3 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:baselineAligned="false">
+
+        <LinearLayout
+            android:id="@+id/wq4_cell2"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:background="@drawable/widget_q4_c2"
+            android:padding="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/wq4_h2"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:textColor="#4A6FA5"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="Ⅲ 紧急不重要"/>
+
+                <TextView
+                    android:id="@+id/wq4_n2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="4dp"
+                    android:textSize="11sp"
+                    android:textColor="#8A8276"
+                    android:text="0"/>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wq4_r20" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb20" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#4A6FA5" android:text="○"/>
+                <TextView android:id="@+id/wq4_t20" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m20" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r21" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb21" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#4A6FA5" android:text="○"/>
+                <TextView android:id="@+id/wq4_t21" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m21" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r22" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb22" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#4A6FA5" android:text="○"/>
+                <TextView android:id="@+id/wq4_t22" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m22" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_more2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:textSize="10sp"
+                android:textColor="#4A6FA5"
+                android:visibility="gone"
+                android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_e2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textSize="11sp"
+                android:textColor="#8A8276"
+                android:visibility="gone"
+                android:text=""/>
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="6dp"
+            android:layout_height="match_parent"/>
+
+        <LinearLayout
+            android:id="@+id/wq4_cell3"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:background="@drawable/widget_q4_c3"
+            android:padding="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/wq4_h3"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:textColor="#4E8A66"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="Ⅳ 不紧急不重要"/>
+
+                <TextView
+                    android:id="@+id/wq4_n3"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="4dp"
+                    android:textSize="11sp"
+                    android:textColor="#8A8276"
+                    android:text="0"/>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/wq4_r30" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb30" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#4E8A66" android:text="○"/>
+                <TextView android:id="@+id/wq4_t30" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m30" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r31" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb31" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#4E8A66" android:text="○"/>
+                <TextView android:id="@+id/wq4_t31" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m31" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <LinearLayout android:id="@+id/wq4_r32" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/wq4_cb32" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingRight="4dp" android:textSize="12sp" android:textColor="#4E8A66" android:text="○"/>
+                <TextView android:id="@+id/wq4_t32" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="12sp" android:textColor="#5A544A" android:maxLines="1" android:ellipsize="end" android:text=""/>
+            </LinearLayout>
+            <TextView android:id="@+id/wq4_m32" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginLeft="16dp" android:layout_marginTop="1dp" android:textSize="10sp" android:textColor="#8A8276" android:maxLines="1" android:ellipsize="end" android:visibility="gone" android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_more3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:textSize="10sp"
+                android:textColor="#4E8A66"
+                android:visibility="gone"
+                android:text=""/>
+
+            <TextView
+                android:id="@+id/wq4_e3"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textSize="11sp"
+                android:textColor="#8A8276"
+                android:visibility="gone"
+                android:text=""/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

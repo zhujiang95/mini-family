@@ -7,8 +7,12 @@
 //   dateBig/week/lunar/wx      信息型小组件（日期/农历/天气，lunar 缺省时原生端隐藏该行）
 //   pushTs                     本次推送时间戳（小组件展示「最后更新」）
 //   cds:[{label,sub,days}]     倒计时（家当临期/旧到期/纪念日/生日/节日，窗口=倒计时档位）
-//   quad:[{name,icon,n}x4]     四象限概览计数（含自定义象限名）
-//   quadItems:{q0..q3:[{text,role}]≤6} 按象限分组的未完成待办（象限列表小组件数据源）
+//   quad:[{name,icon,color,on,n}x4] 四象限概览计数（含自定义象限名；color=标题色 hex、on=启用；
+//                              按 quadTitles.sort 排序映射 2×2 位置，四象限小组件同序）
+//   quadItems:{q0..q3:[{text,role}]≤6} 按象限分组的未完成待办（旧象限列表小组件，key=原始象限）
+//   wQuad4:{q0..q3:[{id,text,done,time}]≤3} 四象限 2×2 小组件（key=位置，同 quad 顺序；
+//                              time=「每天 今天 09:49-10:00」文案，无时间=''；按 xj_widget_cfg.quad 过滤）
+//   wQuad4N:{q0..q3:n}         四象限 2×2 小组件各位置过滤后总数（>显示条数时组件显示「更多」）
 //   todos:[{text,q,role}]≤6    待办速览（未完成，按当前角色偏好过滤）
 //   today:[{text,src}]≤4       时光日历今日未完成事项（旧字段，兼容旧小组件）
 //   dueToday:[{text,role,src}]≤8   今日待办 = 备忘待办 due=今天 + 日历今日事项
@@ -17,9 +21,9 @@
 //   belQuick:[{id,key,name,icon,color,n}]≤8 家当快捷分类（quick=1 的分类 + 计数）
 //   roles:[name..]             成员/角色列表（展示用）
 //   wTodo:[{id,text,done,due,pri,q}]≤10  待办清单小组件（可交互：按 xj_widget_cfg.todo 过滤排序）
-//   wQuadList:[{id,text,done,due,pri,q}]≤40 四象限列表小组件（按 xj_widget_cfg.quad 过滤）
+//   wQuadList:[{id,text,done,due,pri,q}]≤40 四象限列表小组件（旧，按 xj_widget_cfg.quad 过滤）
 //   cfg:{todo:{role,showDone,count,sort,showDue,opacity},
-//        quad:{role,showDone,count,q,sort,opacity}} 组件配置（Android 端读 opacity 换背景档）
+//        quad:{role,showDone,count,q,sort,showTime,click,showLunar,opacity}} 组件配置（Android 端读 opacity 换背景档、click 定行点击）
 //   ver                        应用版本
 //
 // 刷新策略：应用启动（主页加载后推送）/ 数据变更（模块页改动后 XJWidget.push()）/
@@ -252,20 +256,78 @@
   }
   function roleNameOf(it) {
     if (!it.roleId && !it.roleName) return '';
-    var roles = readJSON('mt_roles_v1', []) || [];
+    var roles = readJSON('xj_roles_v1', []) || []; // 2026-12-28 全局角色（原 mt_roles_v1）
     for (var i = 0; i < roles.length; i++) {
       if (roles[i] && roles[i].id === it.roleId) return roles[i].name;
     }
     return String(it.roleName || '');
   }
 
+  // ---------- 时间行文案（与 memo-todo/js/store.js MT.fmtTimeLine 同源实现，改文案两处同步） ----------
+  var REP_TXT = { daily: '每天', weekly: '每周', monthly: '每月', yearly: '每年' };
+  var UNIT_TXT = { day: '天', week: '周', month: '月', year: '年' };
+  var WEEK_TXT = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  function isTimeStr(s) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(s); }
+  function normRep(rep) {
+    if (rep === 'daily' || rep === 'weekly' || rep === 'monthly' || rep === 'yearly') return rep;
+    if (rep && typeof rep === 'object') {
+      var unit = ['day', 'week', 'month', 'year'].indexOf(rep.unit) >= 0 ? rep.unit : '';
+      if (!unit) return '';
+      var out = { unit: unit, n: Math.min(30, Math.max(1, parseInt(rep.n, 10) || 1)) };
+      if (unit === 'week' && Array.isArray(rep.wk)) {
+        var wk = rep.wk.map(function (x) { return +x; })
+          .filter(function (x) { return x >= 0 && x <= 6; })
+          .filter(function (x, i, a) { return a.indexOf(x) === i; })
+          .sort(function (a, b) { return a - b; });
+        if (wk.length) out.wk = wk;
+      }
+      return out;
+    }
+    return '';
+  }
+  function repText(rep) {
+    rep = normRep(rep);
+    if (!rep) return '';
+    if (typeof rep === 'string') return REP_TXT[rep];
+    var s = '每' + (rep.n > 1 ? rep.n : '') + UNIT_TXT[rep.unit];
+    if (Array.isArray(rep.wk) && rep.wk.length) {
+      s += '(' + rep.wk.map(function (w) { return WEEK_TXT[w]; }).join('') + ')';
+    }
+    return s;
+  }
+  // 「每天 今天 09:49-10:00」/「每月 12/31 周四 10:00」/「2027/01/25 周一 22:00」；无时间信息返回 ''
+  function fmtTimeLine(it, today) {
+    it = it || {};
+    var rep = repText(it.rep);
+    var tmode = it.tmode || '';
+    var st = isTimeStr(it.st) ? it.st : '';
+    var et = isTimeStr(it.et) ? it.et : '';
+    var p = String(it.due || '').split('-');
+    var due = p.length === 3 && /^\d{4}-\d{2}-\d{2}$/.test(it.due) ? it.due : '';
+    if (!tmode && !rep && !due) return '';
+    var parts = [];
+    if (rep) parts.push(rep);
+    if (due) {
+      var wd = WEEK_TXT[new Date(due.replace(/-/g, '/')).getDay()];
+      if (due === today) parts.push('今天');
+      else if (due.slice(0, 4) === today.slice(0, 4)) {
+        parts.push(+due.slice(5, 7) + '/' + +due.slice(8, 10) + ' ' + wd);
+      } else parts.push(due.replace(/-/g, '/') + ' ' + wd); // 跨年带完整年份
+    }
+    if (tmode === 'allday') parts.push('全天');
+    else if (tmode === 'range') parts.push(st + '-' + et);
+    else if (tmode === 'point' && st) parts.push(st);
+    return parts.join(' ');
+  }
+
   // ---------- 小组件自身配置（req9：待办/四象限组件可交互+个性化） ----------
   // 存 localStorage xj_widget_cfg（新键，旧版本无此键走默认值；memo-todo 组件内设置页读写）：
-  //   todo/quad 各自：role('all'|'__none__'|roleId) showDone count(3..10) sort('due'|'default')
-  //                   showDue；quad 另有 q(0..3 预选象限)；opacity(1 最透..4 不透明)
+  //   todo：role('all'|'__none__'|roleId) showDone count(3..10) sort('due'|'default') showDue opacity(1..4)
+  //   quad：同上 count=每象限条数(1..4)；另有 showTime(显示时间与重复行) click('detail'|'quad' 行点击)
+  //         showLunar(新增时显示农历节日，应用内用) q(0..3 旧键保留不再使用)
   var WCFG_DEF = {
     todo: { role: 'all', showDone: false, count: 6, sort: 'due', showDue: true, opacity: 3 },
-    quad: { role: 'all', showDone: false, count: 6, q: 0, sort: 'due', showDue: true, opacity: 3 }
+    quad: { role: 'all', showDone: false, count: 2, q: 0, sort: 'due', showTime: true, opacity: 3, click: 'detail', showLunar: true }
   };
   function widgetCfg() {
     var c = readJSON('xj_widget_cfg', null) || {};
@@ -275,10 +337,17 @@
         v = c[sec] ? c[sec][k] : undefined;
         o[k] = (v === undefined || v === null || v === '') ? d[k] : v;
       }
-      o.count = Math.min(10, Math.max(3, parseInt(o.count, 10) || d.count));
+      o.count = sec === 'quad'
+        ? Math.min(4, Math.max(1, parseInt(o.count, 10) || d.count)) // 每象限条数 1..4
+        : Math.min(10, Math.max(3, parseInt(o.count, 10) || d.count));
       var opv = parseInt(o.opacity, 10);
       o.opacity = isNaN(opv) ? d.opacity : Math.min(4, Math.max(1, opv)); // 0/9 等非法值钳到档位
-      if (sec === 'quad') o.q = Math.min(3, Math.max(0, parseInt(o.q, 10) || 0));
+      if (sec === 'quad') {
+        o.q = Math.min(3, Math.max(0, parseInt(o.q, 10) || 0));
+        o.showTime = o.showTime !== false; // 布尔缺省视为 true
+        o.click = o.click === 'quad' ? 'quad' : 'detail';
+        o.showLunar = o.showLunar !== false;
+      }
       o.showDone = !!o.showDone;
       o.showDue = !!o.showDue;
       return o;
@@ -292,7 +361,31 @@
   }
   function dueSortVal(it) {
     var d = parseD(it.due);
-    return d ? d.getTime() : Infinity; // 无截止日的排后面
+    if (!d) return Infinity; // 无截止日的排后面
+    var t = isTimeStr(it.st) ? it.st : '23:59'; // 同日无具体时间视为当天最后（有时间的在前）
+    d.setHours(+t.slice(0, 2), +t.slice(3, 5));
+    return d.getTime();
+  }
+  // 象限元数据（quadTitles：name/color/sort/on；缺省回内置值，与 store.normQuad 同口径）
+  function quadMeta() {
+    var cfgs = readJSON('mt_quad_v1', {}) || {};
+    var out = {};
+    for (var i = 0; i < 4; i++) {
+      var v = cfgs['q' + i] || {};
+      out['q' + i] = {
+        name: String(v.name || '').trim().slice(0, 8),
+        color: /^#[0-9a-fA-F]{6}$/.test(v.color) ? v.color : '',
+        sort: [0, 1, 2, 3].indexOf(v.sort) >= 0 ? v.sort : i,
+        on: v.on === 0 ? 0 : 1
+      };
+    }
+    return out;
+  }
+  // 象限渲染顺序：按 sort 升序（同序按 q），quad[]/wQuad4 共用
+  function quadOrder(meta) {
+    return [0, 1, 2, 3].sort(function (a, b) {
+      return (meta['q' + a].sort - meta['q' + b].sort) || (a - b);
+    });
   }
   function wRowOf(it) {
     return { id: it.id, text: it.text, done: !!it.done, due: it.due || '',
@@ -324,13 +417,46 @@
     });
     return rows.slice(0, 40).map(wRowOf);
   }
+  // 四象限 2×2 小组件数据（2026-12-28）：key=位置（同 quad[] 顺序，非原始象限号），
+  // 每位置按 cfg.quad 过滤排序截断（≤3 条），time 文案 JS 生成（Java 直显，无时间=''隐藏行）
+  function widgetQuad4(cfg, now) {
+    var order = quadOrder(quadMeta());
+    var today = ymdStr(now || new Date());
+    var cap = Math.min(3, Math.max(1, parseInt(cfg.count, 10) || 2));
+    var all = mtItems().filter(function (it) {
+      return it && it.text && cfgRoleMatch(it, cfg.role) && (cfg.showDone || !it.done);
+    });
+    var out = {}, ns = {};
+    order.forEach(function (q, pos) {
+      var rows = all.filter(function (it) {
+        return Math.min(3, Math.max(0, parseInt(it.q, 10) || 0)) === q;
+      });
+      rows.sort(function (a, b) {
+        if (!!a.done !== !!b.done) return a.done ? 1 : -1;
+        if (cfg.sort === 'due') return dueSortVal(a) - dueSortVal(b);
+        return (parseInt(b.ts, 10) || 0) - (parseInt(a.ts, 10) || 0);
+      });
+      ns['q' + pos] = rows.length;
+      out['q' + pos] = rows.slice(0, cap).map(function (it) {
+        return {
+          id: String(it.id || ''), text: it.text, done: !!it.done,
+          time: cfg.showTime === false ? '' : fmtTimeLine(it, today)
+        };
+      });
+    });
+    return { items: out, totals: ns };
+  }
 
   function widgetMemo(now) {
-    var quadCfg = readJSON('mt_quad_v1', {}) || {};
-    var quad = QUAD_NAMES.map(function (name, i) {
-      var t = quadCfg['q' + i];
-      return { name: (t && t.name) || name, icon: QUAD_ICONS[i], n: 0 };
+    var meta = quadMeta();
+    var order = quadOrder(meta);
+    // quad[] 按渲染顺序输出（与四象限小组件 2×2 位置一致）；color/on 供组件着色与停用态
+    var quad = order.map(function (q) {
+      var m = meta['q' + q];
+      return { name: m.name || QUAD_NAMES[q], icon: QUAD_ICONS[q], color: m.color, on: m.on, n: 0 };
     });
+    var posOf = {};
+    order.forEach(function (q, p) { posOf[q] = p; });
     var rf = roleFilter();
     var rfQuad = roleFilter('quad'); // 象限计数/预览按象限页偏好（req9.3-⑥ 与应用内一致）
     var today = stripD(now || new Date());
@@ -340,7 +466,7 @@
       if (it.done) return;
       var q = Math.min(3, Math.max(0, parseInt(it.q, 10) || 0));
       if (roleMatch(it, rfQuad)) {
-        quad[q].n++;
+        quad[posOf[q]].n++;
         if (quadItems['q' + q].length < 6) quadItems['q' + q].push({ text: it.text, role: roleNameOf(it) });
       }
       if (!roleMatch(it, rf)) return;
@@ -409,7 +535,8 @@
     var cal = calToday(stripD(now));
     var bel = belData(now);
     var wcfg = widgetCfg();
-    var roles = (readJSON('mt_roles_v1', []) || [])
+    var quad4 = widgetQuad4(wcfg.quad, now);
+    var roles = (readJSON('xj_roles_v1', []) || []) // 2026-12-28 全局角色（原 mt_roles_v1）
       .filter(function (r) { return r && r.name && !r.del; })
       .map(function (r) { return r.name; });
     return {
@@ -423,6 +550,8 @@
       }),
       quad: memo.quad,
       quadItems: memo.quadItems,
+      wQuad4: quad4.items,
+      wQuad4N: quad4.totals,
       todos: memo.todos,
       today: cal.slice(0, 4),
       dueToday: memo.dueToday.concat(cal).slice(0, 8),

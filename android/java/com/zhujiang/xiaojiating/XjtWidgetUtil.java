@@ -150,9 +150,9 @@ public final class XjtWidgetUtil {
         return out;
     }
 
-    /** 行级 requestCode：100000 + appWidgetId*20 + 行号(0..9)。PendingIntent 匹配不看 extras，须全应用唯一 */
+    /** 行级 requestCode：100000 + appWidgetId*40 + 行号(0..39)。PendingIntent 匹配不看 extras，须全应用唯一 */
     public static int reqRow(int appWidgetId, int row) {
-        return 100000 + appWidgetId * 20 + row;
+        return 100000 + appWidgetId * 40 + row;
     }
 
     /** 按钮级 requestCode：90000 + appWidgetId*20 + 序号(0..9) */

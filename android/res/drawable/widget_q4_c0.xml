@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 四象限 2×2 小组件·格底 Ⅰ（亮色：暖红调半透底，参考截图象限色） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#E8F0EBEB"/>
+    <corners android:radius="14dp"/>
+</shape>

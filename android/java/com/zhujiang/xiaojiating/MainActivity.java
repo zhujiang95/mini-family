@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private boolean updateChecked = false; // 每次进程启动只检查一次
+    private boolean pageReady = false;     // 首个页面加载完成（wt=refresh 静默刷新的前置条件）
     private String pendingInstall = null;  // 已下载待安装的 APK；授权「安装未知应用」后回来自动续装
 
     /** 相册/文件选择请求码（WebChromeClient.onShowFileChooser 的配套 onActivityResult） */
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
+                pageReady = true;
                 if (updateChecked) return;
                 updateChecked = true;
                 // 应用打开即刷新小组件日期（XJWidget 由主页 JS 提供，未就绪时短路跳过）
@@ -131,7 +133,7 @@ public class MainActivity extends Activity {
         return new Class<?>[]{XjtWidgetProvider.class, XjtListWidgetProvider.class,
                 XjtQuadWidgetProvider.class, XjtQuadList0WidgetProvider.class,
                 XjtQuadList1WidgetProvider.class, XjtQuadList2WidgetProvider.class,
-                XjtQuadList3WidgetProvider.class, XjtTodayWidgetProvider.class,
+                XjtQuadList3WidgetProvider.class, XjtQuad4WidgetProvider.class, XjtTodayWidgetProvider.class,
                 XjtDueWidgetProvider.class, XjtBelDueWidgetProvider.class,
                 XjtBelQuickWidgetProvider.class, XjtTodoWidgetProvider.class};
     }
@@ -154,6 +156,12 @@ public class MainActivity extends Activity {
             return;
         }
         String arg = intent.getStringExtra("arg");
+        // 小组件「⟳」静默刷新：页面已就绪时不重载 WebView，直接重绘全部组件——
+        // 避免打断模块页里正在输入的内容（需求七.7）；冷启动时仍走正常加载，由 JS 桥推送重建数据。
+        if ("wt=refresh".equals(arg) && pageReady) {
+            refreshAllWidgets();
+            return;
+        }
         webView.loadUrl("file:///android_asset/www/modules/" + open + "/index.html"
                 + (arg == null || arg.isEmpty() ? "" : "?" + arg));
     }
