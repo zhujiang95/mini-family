@@ -295,10 +295,12 @@
     }
     return s;
   }
-  // 「每天 今天 09:49-10:00」/「每月 12/31 周四 10:00」/「2027/01/25 周一 22:00」；无时间信息返回 ''
+  // 「每天 09:49-10:00」/「每周二 10:00」/「每月28日 10:30」/「每年12月28日 10:30」/
+  //   「2027/01/25 周一 22:00」（无重复才显示具体日期）/「今天 全天」；无时间信息返回 ''
+  // （与 memo-todo/js/store.js MT.fmtTimeLine 同源实现，改文案两处同步，2026-12-29 需求三）
   function fmtTimeLine(it, today) {
     it = it || {};
-    var rep = repText(it.rep);
+    var rep = normRep(it.rep);
     var tmode = it.tmode || '';
     var st = isTimeStr(it.st) ? it.st : '';
     var et = isTimeStr(it.et) ? it.et : '';
@@ -306,8 +308,8 @@
     var due = p.length === 3 && /^\d{4}-\d{2}-\d{2}$/.test(it.due) ? it.due : '';
     if (!tmode && !rep && !due) return '';
     var parts = [];
-    if (rep) parts.push(rep);
-    if (due) {
+    if (rep) parts.push(repAnchorText(rep, due));
+    else if (due) {
       var wd = WEEK_TXT[new Date(due.replace(/-/g, '/')).getDay()];
       if (due === today) parts.push('今天');
       else if (due.slice(0, 4) === today.slice(0, 4)) {
@@ -318,6 +320,19 @@
     else if (tmode === 'range') parts.push(st + '-' + et);
     else if (tmode === 'point' && st) parts.push(st);
     return parts.join(' ');
+  }
+  // 重复规则+锚定日文案（同 store.js MT.repAnchorText）：每周二 / 每月28日 / 每年12月28日；
+  //   自定义或无 due 退回 repText 裸文案
+  function repAnchorText(rep, due) {
+    var okDate = /^\d{4}-\d{2}-\d{2}$/.test(due || '');
+    if (rep === 'weekly' && okDate) {
+      return '每周' + WEEK_TXT[new Date(due.replace(/-/g, '/')).getDay()].slice(1);
+    }
+    if (rep === 'monthly' && okDate) return '每月' + parseInt(due.slice(8, 10), 10) + '日';
+    if (rep === 'yearly' && okDate) {
+      return '每年' + parseInt(due.slice(5, 7), 10) + '月' + parseInt(due.slice(8, 10), 10) + '日';
+    }
+    return repText(rep);
   }
 
   // ---------- 小组件自身配置（req9：待办/四象限组件可交互+个性化） ----------
@@ -359,12 +374,49 @@
     var rid = String(it.roleId || '');
     return role === '__none__' ? !rid : rid === role;
   }
+  // 排序键（与 memo-todo store.js timeKey 同口径，2026-12-29 需求二：设置时间的靠前）：
+  //   有 due → due+st 时间戳；无 due 有重复 → 下一次执行日+st；无 due 仅时间/全天 → 今天兜底；
+  //   同日无具体时间视为当天最后（23:59）；完全无时间 = Infinity（沉底）
   function dueSortVal(it) {
-    var d = parseD(it.due);
-    if (!d) return Infinity; // 无截止日的排后面
+    var day = /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '';
+    if (!day && it.rep) day = nextOccurStr(it.rep, ymdStr(new Date()));
+    if (!day && (it.tmode || isTimeStr(it.st))) day = ymdStr(new Date());
+    if (!day) return Infinity;
     var t = isTimeStr(it.st) ? it.st : '23:59'; // 同日无具体时间视为当天最后（有时间的在前）
+    var d = parseD(day);
+    if (!d) return Infinity;
     d.setHours(+t.slice(0, 2), +t.slice(3, 5));
     return d.getTime();
+  }
+  // 重复规则的下一次执行日（store.js nextOccur 同口径精简版：月末/闰年钳制；算不出返回 ''）
+  function nextOccurStr(rep, base) {
+    rep = normRep(rep);
+    if (!rep) return '';
+    var p = base.split('-');
+    var y = +p[0], m = +p[1], d = +p[2];
+    var unit = rep.unit || rep, n = (rep.unit ? rep.n : 1) || 1;
+    function addDays(s, days) {
+      var pp = s.split('-');
+      var dt = new Date(+pp[0], +pp[1] - 1, +pp[2] + days);
+      return ymdStr(dt);
+    }
+    if (rep === 'daily' || unit === 'day') return addDays(base, n);
+    if (rep === 'weekly' || unit === 'week') {
+      if (rep === 'weekly' || !Array.isArray(rep.wk)) return addDays(base, 7 * n);
+      for (var i = 1; i <= 7; i++) {
+        var nd = addDays(base, i);
+        var p2 = nd.split('-');
+        if (rep.wk.indexOf(new Date(+p2[0], +p2[1] - 1, +p2[2]).getDay()) >= 0) return nd;
+      }
+      return '';
+    }
+    // 月份推进 + 月末钳制（按年 = 12*n 个月）
+    var months = (rep === 'monthly' || unit === 'month') ? n : (rep === 'yearly' || unit === 'year') ? 12 * n : 0;
+    if (!months) return '';
+    var total = y * 12 + (m - 1) + months;
+    var ny = Math.floor(total / 12), nm = total % 12 + 1;
+    var dim = new Date(ny, nm, 0).getDate();
+    return ny + '-' + pad2(nm) + '-' + pad2(Math.min(d, dim));
   }
   // 象限元数据（quadTitles：name/color/sort/on；缺省回内置值，与 store.normQuad 同口径）
   function quadMeta() {
