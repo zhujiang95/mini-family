@@ -951,8 +951,11 @@
     loadLocalVersion(); // 初始化即显示当前版本
   }
 
-  // ---------- 手机 APK 手动下载（读 www/version.json 包信息，<a download> 触发浏览器下载） ----------
-  // 手机浏览器打开 NAS 页面 → 设置 → 下载 APK：不依赖 OTA 通道，GitHub 不通也能装安装包。
+  // ---------- 手机 APK 手动下载（优先读 NAS www/version.json 包信息，异常时兜底 GitHub Release） ----------
+  // 手机浏览器打开 NAS 页面 → 版本更新 → 下载 APK：不依赖 OTA 通道，GitHub 不通也能装安装包。
+  // 兜底：publish-release.ps1 每版上传固定名资产 mini-family-latest.apk，
+  // releases/latest/download/mini-family-latest.apk 恒指最新版，NAS 包缺失/接口异常时仍可直接取包。
+  const APK_FALLBACK_URL = 'https://github.com/zhujiang95/mini-family/releases/latest/download/mini-family-latest.apk';
   let apkPkg = null;
 
   function apkStatus(msg) { const el = $('apk-status'); if (el) el.textContent = msg; }
@@ -969,16 +972,25 @@
       apkStatus('内嵌 APK v' + (j.versionName || '?') + '。手机浏览器打开本页后点「下载 APK」，完成后在通知栏点开安装（需允许未知来源）');
       done();
     }).catch(function (e) {
-      apkStatus('本机未内嵌 APK 安装包（' + e.message + '）。请先把 NAS 端更新到含 OTA 包的版本');
+      apkPkg = { apkUrl: APK_FALLBACK_URL, versionName: null, fb: true };
+      apkStatus('NAS 未返回包信息（' + e.message + '），改从 GitHub Release 下载最新 APK');
+      done();
     });
   }
 
   function apkDownload() {
     if (!apkPkg || !apkPkg.apkUrl) return;
-    const url = apiBase() + '/' + String(apkPkg.apkUrl).replace(/^\/+/, '');
+    let url, name;
+    if (apkPkg.fb) {
+      url = apkPkg.apkUrl;
+      name = 'mini-family-latest.apk';
+    } else {
+      url = apiBase() + '/' + String(apkPkg.apkUrl).replace(/^\/+/, '');
+      name = String(apkPkg.apkUrl).split('/').pop() || '';
+    }
     const a = document.createElement('a');
     a.href = url;
-    a.download = String(apkPkg.apkUrl).split('/').pop() || '';
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     a.remove();
