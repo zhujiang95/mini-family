@@ -38,12 +38,13 @@ body {
 #date-line { display: flex; align-items: baseline; gap: 10px; }
 #date-big { font-size: 34px; font-weight: 700; letter-spacing: 1px; }
 #date-week { font-size: 17px; color: var(--text-muted); }
+/* 页头两枚图标按钮并排：容器吃 auto 外边距推到右侧，紧凑排布、同尺寸居中对齐 */
+.hdr-btns { margin-left: auto; display: flex; align-items: center; gap: 0; flex: none; }
 .icon-btn {
-  margin-left: auto; width: 44px; height: 44px; border: none; background: transparent;
-  font-size: 22px; color: var(--text-muted); cursor: pointer;
+  width: 38px; height: 44px; border: none; background: transparent; padding: 0;
+  font-size: 20px; line-height: 1; color: var(--text-muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
 }
-/* 页头两枚图标按钮并排：外观按钮吃掉 auto 外边距推到右侧，设置按钮不再挤占 */
-#btn-settings { margin-left: 0; }
 #lunar-line {
   margin-top: 6px; font-size: 14px; color: var(--text-muted);
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
