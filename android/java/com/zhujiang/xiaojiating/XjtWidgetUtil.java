@@ -145,29 +145,74 @@ public final class XjtWidgetUtil {
 
     /**
      * 桌面勾选直完成：翻转 widget_data.json 里 wQuad4.q0..q3 中该 tid 的 done（渲染快照即时生效）。
-     * 找不到条目（快照过期）返回 false，调用方不落队列不刷新。
+     * cfg.quad.showDone=false（默认隐藏已完成）且翻为已完成时，条目即刻从快照移除：
+     * wQuad4 该位置行删除 + wQuad4N[q]/quad[pos].n 计数减一，wQuadList/wTodo 联动处置
+     * （对应配置 showDone=false 删行、true 置 done）——已完成不再滞留组件（2026-12-30 需求七①）。
+     * 只动渲染快照，localStorage 仍是唯一权威数据源，APP 打开回放 widget_ops.json 后重建。
+     * 返回 -1=找不到条目/失败（调用方不落队列不刷新）；0/1=翻转后的 done 态
+     * （供操作队列直接记录目标态——条目被移除后无法从快照读回，旧读回法会误记方向）。
      */
-    public static boolean toggleSnapshotDone(Context context, String tid) {
+    public static int toggleSnapshotDone(Context context, String tid) {
         JSONObject data = readData(context);
-        if (data == null || tid == null || tid.isEmpty()) return false;
+        if (data == null || tid == null || tid.isEmpty()) return -1;
         JSONObject w4 = data.optJSONObject("wQuad4");
-        if (w4 == null) return false;
+        if (w4 == null) return -1;
         for (String q : new String[]{"q0", "q1", "q2", "q3"}) {
             JSONArray rows = w4.optJSONArray(q);
             if (rows == null) continue;
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject e = rows.optJSONObject(i);
-                if (e != null && tid.equals(e.optString("id", ""))) {
-                    try {
-                        e.put("done", !e.optBoolean("done", false));
-                    } catch (JSONException ignored) {
-                        return false;
+                if (e == null || !tid.equals(e.optString("id", ""))) continue;
+                try {
+                    boolean done = !e.optBoolean("done", false);
+                    e.put("done", done);
+                    JSONObject cfgRoot = data.optJSONObject("cfg");
+                    JSONObject cfgQ = cfgRoot == null ? null : cfgRoot.optJSONObject("quad");
+                    boolean qShowDone = cfgQ != null && cfgQ.optBoolean("showDone", false);
+                    if (done && !qShowDone) {
+                        rows.remove(i); // 隐藏已完成：勾完即从本象限列表移除
+                        JSONObject n4 = data.optJSONObject("wQuad4N");
+                        if (n4 != null && n4.has(q)) n4.put(q, Math.max(0, n4.optInt(q, 0) - 1));
                     }
-                    return "ok".equals(saveData(context, data.toString()));
+                    if (done) { // 格头计数口径=未完成，无论显隐都减一
+                        JSONArray quad = data.optJSONArray("quad");
+                        int pos = Integer.parseInt(q.substring(1));
+                        if (quad != null && pos < quad.length()) {
+                            JSONObject qo = quad.optJSONObject(pos);
+                            if (qo != null) qo.put("n", Math.max(0, qo.optInt("n", 0) - 1));
+                        }
+                    }
+                    syncToggleElsewhere(data, tid, done);
+                    return "ok".equals(saveData(context, data.toString())) ? (done ? 1 : 0) : -1;
+                } catch (Exception ignored) {
+                    return -1;
                 }
             }
         }
-        return false;
+        return -1;
+    }
+
+    /** 同一 tid 在清单/旧列表快照中的联动：置 done；对应组件配置 showDone=false 时移除行 */
+    private static void syncToggleElsewhere(JSONObject data, String tid, boolean done) throws JSONException {
+        JSONObject cfgRoot = data.optJSONObject("cfg");
+        JSONObject cfgQ = cfgRoot == null ? null : cfgRoot.optJSONObject("quad");
+        boolean qShowDone = cfgQ != null && cfgQ.optBoolean("showDone", false);
+        stripOrFlag(data.optJSONArray("wQuadList"), tid, done, qShowDone);
+        JSONObject cfgT = cfgRoot == null ? null : cfgRoot.optJSONObject("todo");
+        boolean tShowDone = cfgT != null && cfgT.optBoolean("showDone", false);
+        stripOrFlag(data.optJSONArray("wTodo"), tid, done, tShowDone);
+    }
+
+    /** 逆序遍历行数组：showDone=false 删行，true 原位置置 done（删除线沉底留给下次重建） */
+    private static void stripOrFlag(JSONArray rows, String tid, boolean done, boolean showDone)
+            throws JSONException {
+        if (rows == null) return;
+        for (int i = rows.length() - 1; i >= 0; i--) {
+            JSONObject e = rows.optJSONObject(i);
+            if (e == null || !tid.equals(e.optString("id", ""))) continue;
+            if (showDone) e.put("done", done);
+            else rows.remove(i);
+        }
     }
 
     /** 读操作队列（JSON 数组字符串；文件缺失/坏 JSON 返回 "[]"） */

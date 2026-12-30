@@ -23,8 +23,9 @@ import org.json.JSONObject;
  * （全量条目 id/text/done/time，JS 已按 cfg.quad 过滤排序）+ wQuad4N（各位置过滤后总数，供格头计数）。
  * 列表由 XjtQuad4WidgetService 供数（每格 extra pos=位置序，notifyAppWidgetViewDataChanged 触发重读）。
  * 桌面直操作（不进 APP）：
- *   复选框 → 广播 ACTION_TOGGLE → 翻转 widget_data.json 快照 done（立即删除线）+
- *   追加 widget_ops.json 操作队列，APP 打开时由 widget-bridge.js 回放进 localStorage；
+ *   复选框 → 广播 ACTION_TOGGLE → 翻转 widget_data.json 快照 done（showDone=false 时勾完即从
+ *   快照移除，已完成不滞留组件）+ 追加 widget_ops.json 操作队列，APP 打开时由 widget-bridge.js
+ *   回放进 localStorage；
  *   ＋ → QuadQuickAddActivity 半透明弹窗内新增，同样落快照与队列。
  * 行标题/时间点击 → 广播 Template（ACTION_TOGGLE）+ fill-in{tid,open=1,toquad} → onReceive
  * startActivity 进 APP（cfg.quad.click：detail=openitem 详情编辑 / quad=四象限页）。
@@ -85,9 +86,9 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
     /**
      * 桌面行点击广播（ACTION_TOGGLE）：
      * open=1 → 进 APP（MainActivity deep link，cfg.quad.click 决定详情/四象限页，fill-in 带参）；
-     * 否则视为复选框桌面直完成：翻转渲染快照该条目的 done（组件立即显示删除线/取消），
-     * 并追加操作队列待 APP 打开时回放进 localStorage。重复事项只标完成，
-     * 下一次执行日的生成留给 APP 回放（store.itemToggle 逻辑）。
+     * 否则视为复选框桌面直完成：翻转渲染快照该条目的 done（cfg.quad.showDone=false 时勾完即移除
+     * 条目，不再滞留删除线），并追加操作队列待 APP 打开时回放进 localStorage。
+     * 重复事项只标完成，下一次执行日的生成留给 APP 回放（store.itemToggle 逻辑）。
      */
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -104,29 +105,15 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
             context.startActivity(i);
             return;
         }
-        if (XjtWidgetUtil.toggleSnapshotDone(context, tid)) {
+        int st = XjtWidgetUtil.toggleSnapshotDone(context, tid);
+        if (st >= 0) {
             JSONObject op = new JSONObject();
             try {
-                // done 取快照翻转后的目标态（toggleSnapshotDone 已翻过，从快照读回）
-                JSONObject data = XjtWidgetUtil.readData(context);
-                boolean done = false;
-                if (data != null) {
-                    JSONObject w4 = data.optJSONObject("wQuad4");
-                    outer:
-                    for (String q : new String[]{"q0", "q1", "q2", "q3"}) {
-                        JSONArray rows = w4 == null ? null : w4.optJSONArray(q);
-                        for (int i = 0; rows != null && i < rows.length(); i++) {
-                            JSONObject e = rows.optJSONObject(i);
-                            if (e != null && tid.equals(e.optString("id", ""))) {
-                                done = e.optBoolean("done", false);
-                                break outer;
-                            }
-                        }
-                    }
-                }
+                // done 直接取 toggleSnapshotDone 的返回值（目标态）；
+                // showDone=false 时条目已从快照移除，读回法会误记方向
                 op.put("op", "toggle");
                 op.put("tid", tid);
-                op.put("done", done);
+                op.put("done", st == 1);
                 op.put("ts", System.currentTimeMillis());
             } catch (Exception ignored) {
                 // 队列条目组装失败：快照已翻转（桌面显示正确），仅 APP 端少回放一次
