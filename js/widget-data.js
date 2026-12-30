@@ -10,9 +10,9 @@
 //   quad:[{name,icon,color,on,n}x4] 四象限概览计数（含自定义象限名；color=标题色 hex、on=启用；
 //                              按 quadTitles.sort 排序映射 2×2 位置，四象限小组件同序）
 //   quadItems:{q0..q3:[{text,role}]≤6} 按象限分组的未完成待办（旧象限列表小组件，key=原始象限）
-//   wQuad4:{q0..q3:[{id,text,done,time}]≤4} 四象限 2×2 小组件（key=位置，同 quad 顺序；
+//   wQuad4:{q0..q3:[{id,text,done,time}]≤50} 四象限 2×2 小组件（key=位置，同 quad 顺序；
 //                              time=「每天 今天 09:49-10:00」文案，无时间=''；按 xj_widget_cfg.quad 过滤）
-//   wQuad4N:{q0..q3:n}         四象限 2×2 小组件各位置过滤后总数（>显示条数时组件显示「更多」）
+//   wQuad4N:{q0..q3:n}         四象限 2×2 小组件各位置过滤后总数（供格头计数）
 //   todos:[{text,q,role}]≤6    待办速览（未完成，按当前角色偏好过滤）
 //   today:[{text,src}]≤4       时光日历今日未完成事项（旧字段，兼容旧小组件）
 //   dueToday:[{text,role,src}]≤8   今日待办 = 备忘待办 due=今天 + 日历今日事项
@@ -79,10 +79,15 @@
   }
   function stripD(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 
-  // 「2月」档：当前年度 2/1 00:00:00 ~ 2/28(闰年 2/29) 23:59:59.999 的闭区间
+  // 「2月」档：看「下一个 2 月」——今年 2 月已过完（今天 > 2 月末）则滚到下一年，
+  // 否则取今年（2 月进行中仍可回看本月已过的日子）
   function febDays(y) { return ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : 28; }
   function febRange(year) {
     return { s: new Date(year, 1, 1, 0, 0, 0, 0), e: new Date(year, 1, febDays(year), 23, 59, 59, 999) };
+  }
+  function febTargetYear(now) {
+    var y = now.getFullYear();
+    return stripD(now) > febRange(y).e ? y + 1 : y;
   }
   function inFeb(d, year) {
     if (!d) return false;
@@ -151,12 +156,13 @@
     return null;
   }
 
-  // 倒计时聚合（与主页渲染同一套逻辑与档位；'feb' 档 = 当前年度 2 月区间）
+  // 倒计时聚合（与主页渲染同一套逻辑与档位；'feb' 档 = 下一个 2 月区间，见 febTargetYear）
   function collectCountdown(now) {
     now = now || new Date();
     var today = stripD(now);
     var mode = (window.XJ && XJ.getCdWindow) ? XJ.getCdWindow() : 90;
     var feb = mode === 'feb';
+    var febY = feb ? febTargetYear(now) : 0;
     var win = feb ? 9999 : (typeof mode === 'number' && mode > 0 ? mode : 9999);
     var out = [];
     function push(days, icon, label, sub) {
@@ -171,7 +177,7 @@
       belSeen[it.id] = 1;
       var end = parseD(it.end);
       if (!end) return;
-      if (feb && !inFeb(end, now.getFullYear())) return;
+      if (feb && !inFeb(end, febY)) return;
       var left = Math.round((end - today) / 864e5);
       if (!feb && left > win) return;
       push(left, '🗄️', it.name, BEL_KEY_NAMES[it.key] || it.cat || '');
@@ -182,7 +188,7 @@
       if (!it || it.done || !it.end || belSeen[it.id]) return;
       var end = parseD(it.end);
       if (!end) return;
-      if (feb && !inFeb(end, now.getFullYear())) return;
+      if (feb && !inFeb(end, febY)) return;
       var left = Math.round((end - today) / 864e5);
       if (!feb && left > win) return;
       push(left, '⏳', it.name, it.cat || '');
@@ -194,7 +200,7 @@
         if (!b || !b.name) return;
         var t = nextAnniv(b, today);
         if (!t) return;
-        if (feb && !(inFeb(t, now.getFullYear()) || inFeb(t, now.getFullYear() + 1))) return;
+        if (feb && !inFeb(t, febY)) return;
         var days = Math.round((stripD(t) - today) / 864e5);
         if (!feb && days > win) return;
         push(days, icon, b.name, sub);
@@ -203,10 +209,11 @@
     annivList('calendar-anniversary-v1', MIRROR_KEYS['cal.anniversary'], '❤️', '纪念日');
     annivList('calendar-birthday-v1', MIRROR_KEYS['cal.birthday'], '🎂', '生日');
 
-    // 3) 节日 ← lunar.js 白名单：普通档向后扫描窗口；2月档扫当年整个 2 月（含已过，历史可看）
+    // 3) 节日 ← lunar.js 白名单：普通档向后扫描窗口；2月档扫目标年（下一个 2 月）整月
+    //（2 月进行中含已过日子，历史可看）
     if (typeof Solar !== 'undefined') {
       if (feb) {
-        var r = febRange(now.getFullYear());
+        var r = febRange(febY);
         for (var d = new Date(r.s); d <= r.e; d.setDate(d.getDate() + 1)) {
           var nm = festOfDay(d);
           if (nm) push(Math.round((stripD(d) - today) / 864e5), '🎉', nm, '节日');
@@ -470,11 +477,11 @@
     return rows.slice(0, 40).map(wRowOf);
   }
   // 四象限 2×2 小组件数据（2026-12-28）：key=位置（同 quad[] 顺序，非原始象限号），
-  // 每位置按 cfg.quad 过滤排序截断（≤4 条），time 文案 JS 生成（Java 直显，无时间=''隐藏行）
+  // 每位置按 cfg.quad 过滤排序输出全量条目（2.1.25 起 ≤50 条，组件内 ListView 滑动展示），
+  // time 文案 JS 生成（Java 直显，无时间=''隐藏行）
   function widgetQuad4(cfg, now) {
     var order = quadOrder(quadMeta());
     var today = ymdStr(now || new Date());
-    var cap = Math.min(4, Math.max(1, parseInt(cfg.count, 10) || 3));
     var all = mtItems().filter(function (it) {
       return it && it.text && cfgRoleMatch(it, cfg.role) && (cfg.showDone || !it.done);
     });
@@ -489,7 +496,7 @@
         return (parseInt(b.ts, 10) || 0) - (parseInt(a.ts, 10) || 0);
       });
       ns['q' + pos] = rows.length;
-      out['q' + pos] = rows.slice(0, cap).map(function (it) {
+      out['q' + pos] = rows.slice(0, 50).map(function (it) {
         return {
           id: String(it.id || ''), text: it.text, done: !!it.done,
           time: cfg.showTime === false ? '' : fmtTimeLine(it, today)

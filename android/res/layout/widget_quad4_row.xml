@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 四象限组件 ListView 条目行（XjtQuad4WidgetService 绑定）：
+     复选框◯/✓ + 标题单行省略 + 时间行单行省略（无时间为 gone）。
+     颜色由 Factory 按深浅色/象限色覆盖；点击区域：
+     复选框→桌面直完成（fill-in tid）；标题/时间/整行→进 APP（fill-in tid+open） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wq4_row"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingBottom="4dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/wq4_rcb"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingRight="4dp"
+            android:textSize="12sp"
+            android:textColor="#C05A4A"
+            android:text="○"/>
+
+        <TextView
+            android:id="@+id/wq4_rt"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textSize="12sp"
+            android:textColor="#5A544A"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:text=""/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/wq4_rm"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="16dp"
+        android:layout_marginTop="1dp"
+        android:textSize="10sp"
+        android:textColor="#8A8276"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:visibility="gone"
+        android:text=""/>
+</LinearLayout>
