@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 四象限 2×2 交互小组件（2.1.7 起）：
      标题栏=应用图标+「四象限」+ ＋/⟳/⚙（＋=桌面快捷新增弹窗，⟳=静默刷新快照，⚙=进 APP 组件设置）；
-     下方 2×2 宫格四格紧贴无缝隙（靠四色格底区分象限），每格=格头(罗马数字+象限名+计数)
+     下方 2×2 宫格四色格底，格间留 2dp 十字空隙（露根背景形成分隔线），每格=格头(罗马数字+象限名+计数)
      + ListView 条目列表（全部展示，超出在象限内上下滑动，XjtQuad4WidgetService 供数）+ 空态。
      点击区域：格头→四象限页；列表行点击由 Provider 的 PendingIntentTemplate + 行 fill-in 分发
      （复选框→桌面直完成；标题/时间→详情或四象限页）。
@@ -80,7 +80,7 @@
             android:text="⚙"/>
     </LinearLayout>
 
-    <!-- 宫格第一行：格 0 / 格 1（紧贴无缝隙） -->
+    <!-- 宫格第一行：格 0 / 格 1（格间 2dp 空隙） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -151,6 +151,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:layout_marginLeft="2dp"
             android:orientation="vertical"
             android:background="@drawable/widget_q4_c1"
             android:padding="6dp">
@@ -205,11 +206,12 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 宫格第二行：格 2 / 格 3（紧贴无缝隙） -->
+    <!-- 宫格第二行：格 2 / 格 3（行间 2dp 空隙 + 格间 2dp 空隙） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:layout_marginTop="2dp"
         android:orientation="horizontal"
         android:baselineAligned="false">
 
@@ -276,6 +278,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
+            android:layout_marginLeft="2dp"
             android:orientation="vertical"
             android:background="@drawable/widget_q4_c3"
             android:padding="6dp">
