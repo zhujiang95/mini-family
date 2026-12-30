@@ -16,7 +16,7 @@ import org.json.JSONObject;
 /**
  * 四象限 2×2 交互小组件（2.1.7 起：每格 ListView，事项全部展示，超出在象限内上下滑动）：
  * 标题栏「📋四象限」+ ＋（桌面快捷新增弹窗）/⟳（wt=refresh 静默刷新快照兜底）/⚙（wt=quadcfg 组件设置）；
- * 2×2 宫格四色格底紧贴无缝隙（靠颜色区分象限，亮/暗两套 drawable），每格=格头(Ⅰ..Ⅳ+象限名+计数，
+ * 2×2 宫格四色格底，格间留 2dp 十字空隙（亮/暗两套 drawable），每格=格头(Ⅰ..Ⅳ+象限名+计数，
  * 点击 wt=quad) + ListView 条目列表（复选框 ◯/✓ + 标题单行省略 + 时间行）+ 空态（setEmptyView
  * 按列表数量自动显隐：暂无事项/已停用/打开「小家庭」同步数据）。
  * 数据：quad[]（名称/色/启停/计数，按 quadTitles.sort 排序后的 2×2 位置序）+ wQuad4.{q0..q3}
@@ -161,12 +161,14 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    /** 列表行广播 Template（PendingIntentTemplate）：具体 tid/open/toquad 由行 fill-in 合入 */
+    /** 列表行广播 Template（PendingIntentTemplate）：具体 tid/open/toquad 由行 fill-in 合入。
+     *  必须 FLAG_MUTABLE：immutable 模板会忽略行 fill-in extras（tid/open 全空 → 点击无反应）；
+     *  <API31 无此标志位按默认可变处理，显式组件收窄了可改面，仅 extras 可合并 */
     static PendingIntent itemTemplate(Context context, int appWidgetId) {
         Intent i = new Intent(ACTION_TOGGLE);
         i.setComponent(new ComponentName(context, XjtQuad4WidgetProvider.class));
         return PendingIntent.getBroadcast(context, XjtWidgetUtil.reqBtn(appWidgetId, BTN_ROW_TPL), i,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     /** 组装单实例视图 */
