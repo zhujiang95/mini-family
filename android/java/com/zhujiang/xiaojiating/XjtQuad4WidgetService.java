@@ -26,6 +26,9 @@ public class XjtQuad4WidgetService extends RemoteViewsService {
     /** 象限 2×2 位置序（0..3），与 wQuad4.{q0..q3} 的 key 对应 */
     static final String EXTRA_POS = "pos";
 
+    /** 每格绑定 Intent 的唯一 action 前缀（filterEquals 不比较 extras，见 Provider.renderCell 注释） */
+    static final String POS_ACTION_PREFIX = "com.zhujiang.xiaojiating.action.WQ4_POS_";
+
     @Override
     public RemoteViewsFactory onGetViewFactory(Intent intent) {
         return new QuadFactory(this, intent.getIntExtra(EXTRA_POS, 0));

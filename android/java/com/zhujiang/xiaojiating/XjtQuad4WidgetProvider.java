@@ -233,8 +233,12 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(HEAD_IDS[c], XjtWidgetUtil.openMain(context,
                 XjtWidgetUtil.MOD_MEMO, "wt=quad", XjtWidgetUtil.reqRow(appWidgetId, c * 7 + 6)));
 
-        // 每格独立 adapter（Factory 自读快照），空态 setEmptyView 自动显隐
+        // 每格独立 adapter（Factory 自读快照），空态 setEmptyView 自动显隐。
+        // Intent 必须带唯一 action：filterEquals 不比较 extras，四个仅 extra 不同的 Intent
+        // 会被系统判定相同并复用首个绑定的 IBinder（即 pos=0 的 Factory），
+        // 导致四格列表全部渲染象限Ⅰ的条目
         Intent svc = new Intent(context, XjtQuad4WidgetService.class);
+        svc.setAction(XjtQuad4WidgetService.POS_ACTION_PREFIX + c);
         svc.putExtra(XjtQuad4WidgetService.EXTRA_POS, c);
         views.setRemoteAdapter(LV_IDS[c], svc);
         views.setEmptyView(LV_IDS[c], EMPTY_IDS[c]);
