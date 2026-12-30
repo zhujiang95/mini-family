@@ -561,7 +561,21 @@
   // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低），末尾顺带推送小组件
   function refreshAll() { refreshBadges(); renderCountdown(); renderRecipe(); XJWidget.push(); }
 
-  // ---------- 设置弹层 ----------
+  // ---------- 设置弹层（根入口 + 3 模块子弹窗：数据中心 dc / 版本更新 upd / 参数管理 param） ----------
+  // 各子弹窗沿用原控件 id（inp-server/ota-*/sel-* 等），绑定与保存逻辑不变，仅入口分类。
+  const SET_SHEETS = ['dc-sheet', 'upd-sheet', 'param-sheet'];
+
+  function showSettingsRoot() {
+    SET_SHEETS.forEach(id => $(id).classList.add('hidden'));
+    $('settings-sheet').classList.remove('hidden');
+  }
+
+  function openSetSheet(id) {
+    $('settings-sheet').classList.add('hidden');
+    SET_SHEETS.forEach(s => { if (s !== id) $(s).classList.add('hidden'); });
+    $(id).classList.remove('hidden');
+  }
+
   function openSettings() {
     $('inp-server').value = XJ.getServer();
     fillCitySelect(XJ.getCity().name);
@@ -577,12 +591,13 @@
     roleEditId = null; disarmDel();
     renderRolesPanel();
     $('mask').classList.remove('hidden');
-    $('settings-sheet').classList.remove('hidden');
+    showSettingsRoot();
   }
 
   function closeSettings() {
     $('mask').classList.add('hidden');
     $('settings-sheet').classList.add('hidden');
+    SET_SHEETS.forEach(id => $(id).classList.add('hidden'));
   }
 
   function fillCitySelect(current) {
@@ -1090,6 +1105,13 @@
     $('btn-cancel').addEventListener('click', closeSettings);
     $('btn-save').addEventListener('click', saveSettings);
     $('btn-test').addEventListener('click', testConnection);
+    // 3 模块入口与子弹窗返回；数据中心子弹窗的保存/取消与根层同逻辑（全字段统一保存）
+    $('btn-mod-dc').addEventListener('click', () => openSetSheet('dc-sheet'));
+    $('btn-mod-upd').addEventListener('click', () => openSetSheet('upd-sheet'));
+    $('btn-mod-param').addEventListener('click', () => openSetSheet('param-sheet'));
+    document.querySelectorAll('.sheet-back').forEach(b => b.addEventListener('click', showSettingsRoot));
+    $('btn-dc-save').addEventListener('click', saveSettings);
+    $('btn-dc-cancel').addEventListener('click', closeSettings);
     $('btn-export').addEventListener('click', exportBackup);
     $('btn-import').addEventListener('click', pickBackupFile);
     $('inp-backup').addEventListener('change', onBackupFile);
