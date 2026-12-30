@@ -561,6 +561,28 @@
   // 角标 + 倒计时统一刷新（数据都在 localStorage，代价极低），末尾顺带推送小组件
   function refreshAll() { refreshBadges(); renderCountdown(); renderRecipe(); XJWidget.push(); }
 
+  // ---------- 外观快捷切换（页头按钮：跟随系统 → 浅色 → 深色 循环，即时生效） ----------
+  const THEME_META = {
+    auto: { icon: '🌗', label: '跟随系统' },
+    light: { icon: '☀️', label: '浅色' },
+    dark: { icon: '🌙', label: '深色' }
+  };
+
+  function renderThemeBtn() {
+    const m = THEME_META[XJ.getTheme()] || THEME_META.auto;
+    const b = $('btn-theme');
+    b.innerHTML = m.icon;
+    b.setAttribute('aria-label', '外观：' + m.label);
+  }
+
+  function cycleTheme() {
+    const cur = XJ.getTheme();
+    const next = cur === 'auto' ? 'light' : cur === 'light' ? 'dark' : 'auto';
+    XJ.setTheme(next); // theme.js 监听 xjthemechange 即时切换
+    renderThemeBtn();
+    toast('外观：' + THEME_META[next].label);
+  }
+
   // ---------- 设置弹层（根入口 + 3 模块子弹窗：数据中心 dc / 版本更新 upd / 参数管理 param） ----------
   // 各子弹窗沿用原控件 id（inp-server/ota-*/sel-* 等），绑定与保存逻辑不变，仅入口分类。
   const SET_SHEETS = ['dc-sheet', 'upd-sheet', 'param-sheet'];
@@ -581,7 +603,6 @@
     fillCitySelect(XJ.getCity().name);
     $('sel-cdwindow').value = String(XJ.getCdWindow());
     if (cdRangeSync) cdRangeSync(); // 卡片 chips 选中态同步存量值
-    $('sel-theme').value = XJ.getTheme();
     $('test-result').textContent = '';
     $('bk-status').textContent = '';
     resetImportBtn();
@@ -619,7 +640,6 @@
     XJ.setCity(city);
     XJ.setCdWindow($('sel-cdwindow').value);
     if (cdRangeSync) cdRangeSync(); // 设置保存后同步卡片 chips 选中态
-    XJ.setTheme($('sel-theme').value); // 外观变化 → theme.js 监听 xjthemechange 即时切换
     closeSettings();
     toast('已保存');
     renderWeather(); // 城市可能变化，立即刷新天气
@@ -1102,6 +1122,8 @@
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
     XJSync.init();                 // 主页也轮询：未打开过模块的设备同样有数据
     $('btn-settings').addEventListener('click', openSettings);
+    $('btn-theme').addEventListener('click', cycleTheme); // 页头外观按钮（深浅色快捷循环）
+    renderThemeBtn();
     $('btn-cancel').addEventListener('click', closeSettings);
     $('btn-save').addEventListener('click', saveSettings);
     $('btn-test').addEventListener('click', testConnection);

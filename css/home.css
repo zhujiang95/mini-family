@@ -42,6 +42,8 @@ body {
   margin-left: auto; width: 44px; height: 44px; border: none; background: transparent;
   font-size: 22px; color: var(--text-muted); cursor: pointer;
 }
+/* 页头两枚图标按钮并排：外观按钮吃掉 auto 外边距推到右侧，设置按钮不再挤占 */
+#btn-settings { margin-left: 0; }
 #lunar-line {
   margin-top: 6px; font-size: 14px; color: var(--text-muted);
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
