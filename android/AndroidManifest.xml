@@ -1,8 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="34"
-    android:versionName="2.1.6">
+    android:versionCode="35"
+    android:versionName="2.1.7">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
@@ -47,6 +47,12 @@
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quad4_info"/>
     </receiver>
+    <!-- 四象限组件列表数据源（2.1.7 起）：每格一个 RemoteViewsFactory（extra pos=象限位），
+         条目全部展示、超出在象限内滚动；仅系统以 BIND_REMOTEVIEWS 权限代桌面宿主绑定 -->
+    <service
+        android:name=".XjtQuad4WidgetService"
+        android:permission="android.permission.BIND_REMOTEVIEWS"
+        android:exported="false"/>
     <!-- 桌面快捷新增弹窗（半透明浮在桌面，不进 APP）：内嵌 WebView 加载 quad-add.html，
          读写同一份 localStorage，保存后写 widget_data.json 刷新组件并落入操作队列待 APP 回放 -->
     <activity
