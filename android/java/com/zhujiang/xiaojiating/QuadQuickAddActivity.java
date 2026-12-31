@@ -25,12 +25,14 @@ import android.widget.Toast;
  */
 public class QuadQuickAddActivity extends Activity {
 
+    private WebView webView;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // 半透明浮层：不设内容视图背景，WebView 页面自身透明底 + 底部卡片
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        WebView webView = new WebView(this);
+        webView = new WebView(this);
         // WebView 默认自带不透明底色，会把页面遮罩叠成整屏灰幕、挡住桌面壁纸；
         // 设为透明后 rgba 遮罩直接与桌面混合，呈现真正的「桌面弹窗」效果
         webView.setBackgroundColor(Color.TRANSPARENT);
@@ -42,6 +44,15 @@ public class QuadQuickAddActivity extends Activity {
         webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
         webView.setWebViewClient(new WebViewClient());
         webView.loadUrl("file:///android_asset/www/quad-add.html");
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // 必须显式 destroy（2026-12-31 修复）：快捷新增保存后毫秒级 finish，不 destroy 时
+        // WebView 渲染器被粗暴回收，Chromium 的 localStorage 提交批次可能未落盘——
+        // 保存的条目连同 dirty 标记一起丢失，APP 打开后同步便用服务器旧数据覆盖。
+        if (webView != null) webView.destroy();
     }
 
     /** JS 桥：能力与 MainActivity 的 NativeBridge 对齐（写快照/队列），另加弹层关闭 */

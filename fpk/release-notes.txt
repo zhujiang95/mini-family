@@ -1,3 +1,14 @@
+v2.1.38（NAS 端 / 手机 APK 更新）—— APK 2.1.16：四象限新增丢失修复 + 定时提醒链路加固
+· 四象限组件「＋」快捷新增持久化修复（三重竞态）：①弹窗保存后毫秒级关闭，快照 200ms 防抖定时器随 WebView 销毁失效，组件看不到新条目——新增 XJWidget.pushNow 立即重建快照不走防抖；②Chromium localStorage 约 1 秒批量提交磁盘，弹窗关闭后进程若被桌面清理，末批提交（条目+同步 dirty 标记）一起丢，APP 打开后同步按非 dirty 分支用服务器旧数据整分区覆盖——新保存流程改为「写幂等队列→回读 localStorage 校验→立即重建快照→延时 1.2s 等提交落盘再关闭」，保存中按钮置「保存中…」防重复点击，校验不过不关弹窗保留内容；弹窗 Activity onDestroy 显式 webView.destroy() 触发 DOM storage 冲刷；③APP 的 memo-todo 页驻留后台时，桌面弹窗（同进程另一 WebView）写入的 localStorage 内存态不可见——页面回前台/聚焦时先 store.reload() 重读再渲染
+· memo-todo v1.6.3：重复任务勾选完成后生成的下一次条目此前丢失提醒设置（remind 字段未继承），重复事项只提醒第一次——现已完整继承提前量组合；提醒排程结果/通知权限/精确闹钟授权状态输出可排查日志（logcat tag ReminderHelper + chromium console）
+· 提醒调度加固（ReminderHelper）：全量替换排程清单前先按旧清单逐条撤销闹钟并撤掉通知栏已挂通知——此前已删除/改期/已完成条目的旧 PendingIntent 残留，形成幽灵提醒与重复通知；reminders.json 原子写（tmp+flush+rename），上一版自动留 .bak，主文件损坏时自动回退，不再整批提醒静默失效
+· 精确闹钟（Android 14+）：SCHEDULE_EXACT_ALARM 默认不授予，静默降级非精确闹钟导致到点延迟数分钟——声明 USE_EXACT_ALARM 安装即授予（侧载分发）；未授权设备提醒设置页显示提示与「去授权」入口
+· 通知权限引导（Android 13+）：权限申请改为主线程调用（此前 JavaBridge 线程直调不可靠）并处理申请结果记日志；被拒绝后不反复弹窗，提醒设置页显示红色提示行 +「去开启通知」入口；新增 reminderEnv/openNotifSettings/openExactAlarmSettings 三个 JS 桥
+· 错过提醒补提示：原生闹钟对过去时间不排程（静默跳过）——打开 memo-todo 页时对过去 24h 内到点但未完成的事项做一次性聚合 toast 提示（不补发系统通知防打扰，按天+条目去重 mt_remind_fired）
+· 通知点击直达：通知携带条目 ID 深链（wt=openitem&tid=），点击直接打开对应事项详情页（此前只落四象限页，不定位条目）
+· 提醒恢复：MainActivity 启动时按持久化清单 rescheduleAll 重排全部闹钟——覆盖安装升级后系统清空已注册闹钟的场景不再漏提醒（开机恢复 BootReceiver 此前已覆盖）；sync.js init() 加幂等护栏防轮询定时器叠加
+· 网页缓存参数：memo-todo index.html store/app→20261231b；mini-family index.html widget-data→20261231b；quad-add.html 引用 store/widget-data→20261231b
+
 v2.1.37（NAS 端 / 手机 APK 更新）—— APK 2.1.15：全模块图片统一预览 + 假期"休"标志修复 + OTA 自动更新策略
 · 四象限组件 ⟳ 局部刷新：刷新按钮改为广播原地刷新（不再拉起 APP）——APP 存活时先做一次远端对账+快照重建再重绘（复用 XJSync.poll/XJWidget.push，只注入两行 JS，不 reload，正在输入的内容不受影响）；进程不在时仅按当前快照重绘，数据新鲜度由打开 APP/系统 30 分钟定时/数据变更推送既有通道兜底
 · 设置·自动更新策略（默认全关，改动即时保存）：定时自动检查（1-24h 可配，默认 6h）/自动下载安装（可限夜间窗口 02:00-05:00）；打开设置页回显策略与上次自检结果，服务端新增 /api/ota/config、/api/ota/state 接口与定时检查线程

@@ -1,6 +1,7 @@
 package com.zhujiang.xiaojiating;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -16,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.ContactsContract;
 import android.provider.Settings;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -103,6 +105,11 @@ public class MainActivity extends Activity {
         webView = new WebView(this);
         setContentView(webView);
 
+        // 提醒闹钟重排（2026-12-31）：覆盖安装升级后 AlarmManager 已注册闹钟被系统清空，
+        // 但 files/reminders.json 持久化清单仍在——启动即按清单重排，无需等 JS 页面加载。
+        // BootReceiver 负责开机场景，这里补齐「升级安装 / 进程被杀后重启」场景。
+        ReminderHelper.rescheduleAll(this);
+
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true); // localStorage 必须开启，否则数据无法保存
@@ -159,6 +166,17 @@ public class MainActivity extends Activity {
         super.onDestroy();
         if (instance == this) instance = null; // 与 onCreate 登记配对，避免悬挂引用
         unregisterReceiver(themeReceiver); // 与 onCreate 的注册配对，避免 Activity 重建后泄漏
+        if (webView != null) webView.destroy(); // 干净销毁：Chromium 冲刷 DOM storage 未落盘批次
+    }
+
+    /** 通知权限申请结果（2026-12-31）：仅记录可排查日志，不重复弹窗；拒绝后由提醒设置页给「去开启」入口 */
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 3003) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            Log.i("Reminder", "通知权限申请结果: " + (ok ? "已授权" : "被拒绝（提醒设置页提供开启入口）"));
+        }
     }
 
     /**
@@ -578,10 +596,73 @@ public class MainActivity extends Activity {
         public String notifPermission() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
                     android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3003);
+                // requestPermissions 必须在主线程调用（JS 桥跑在 JavaBridge 线程，旧版直调不可靠）
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3003);
+                    }
+                });
                 return "requested";
             }
             return "ok";
+        }
+
+        /** 提醒环境快照（2026-12-31）：JSON {notif:'granted'|'denied', exact:true|false}，
+         *  JS 侧落 localStorage 供提醒设置页展示提示与「去设置」入口 */
+        @JavascriptInterface
+        public String reminderEnv() {
+            boolean notif = true;
+            if (Build.VERSION.SDK_INT >= 33) {
+                notif = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+            }
+            boolean exact = true;
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (Build.VERSION.SDK_INT >= 31 && am != null) exact = am.canScheduleExactAlarms();
+            JSONObject o = new JSONObject();
+            try {
+                o.put("notif", notif ? "granted" : "denied");
+                o.put("exact", exact);
+            } catch (Exception ignored) {
+            }
+            Log.i("Reminder", "提醒环境: notif=" + o.optString("notif") + " exact=" + exact);
+            return o.toString();
+        }
+
+        /** 打开系统通知设置页（通知权限被拒后，提醒设置页引导入口；不主动反复弹窗） */
+        @JavascriptInterface
+        public void openNotifSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                        startActivity(i);
+                    } catch (Exception e) {
+                        Log.w("Reminder", "打开通知设置失败", e);
+                    }
+                }
+            });
+        }
+
+        /** 打开「闹钟和提醒」精确闹钟授权页（Android 12+ 未授权时到点可能延迟数分钟） */
+        @JavascriptInterface
+        public void openExactAlarmSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:" + getPackageName())));
+                        }
+                    } catch (Exception e) {
+                        Log.w("Reminder", "打开精确闹钟设置失败", e);
+                    }
+                }
+            });
         }
     }
 }

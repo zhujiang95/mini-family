@@ -643,21 +643,27 @@
     if (timer) return;
     timer = setTimeout(function () {
       timer = null;
-      try {
-        if (window.AndroidBridge && window.AndroidBridge.saveWidgetData) {
-          window.AndroidBridge.saveWidgetData(JSON.stringify(buildPayload()));
-        }
-      } catch (e) { /* 无原生桥或序列化失败时静默 */ }
+      pushNow();
     }, 200);
+  }
+  // 立即重建快照（不走防抖）：桌面快捷新增弹窗 quad-add.html 保存后随即 closePopup 销毁
+  // WebView，防抖定时器随之失效会导致快照漏更（组件看不到新条目）；弹窗保存必须走此入口
+  function pushNow() {
+    try {
+      if (window.AndroidBridge && window.AndroidBridge.saveWidgetData) {
+        window.AndroidBridge.saveWidgetData(JSON.stringify(buildPayload()));
+      }
+    } catch (e) { /* 无原生桥或序列化失败时静默 */ }
   }
 
   window.XJWD = {
     build: buildPayload,
     push: push,
+    pushNow: pushNow,
     collectCountdown: collectCountdown,
     febRange: febRange,
     mergeSource: mergeSource,
     readJSON: readJSON
   };
-  window.XJWidget = { push: push };
+  window.XJWidget = { push: push, pushNow: pushNow };
 })();

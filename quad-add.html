@@ -119,8 +119,8 @@
   </div>
   <div id="toast"></div>
   <script src="js/roles.js?v=1.0.0"></script>
-  <script src="modules/memo-todo/js/store.js?v=20261229"></script>
-  <script src="js/widget-data.js?v=20261231a"></script>
+  <script src="modules/memo-todo/js/store.js?v=20261231b"></script>
+  <script src="js/widget-data.js?v=20261231b"></script>
   <script>
   (function () {
     'use strict';
@@ -223,29 +223,64 @@
     }
 
     // ---------- 保存：与 APP 快速记录同路径（itemAdd + itemSetTime） ----------
+    // 2026-12-31 修复时序：旧版写完立即 closePopup，两个致命竞态导致新增丢失——
+    //   ① XJWidget.push 是 200ms 防抖，WebView 随 finish 销毁后定时器失效，快照没重建；
+    //   ② Chromium localStorage 写入按 ~1s 批量提交，毫秒级 finish 后进程若被桌面清理，
+    //      末批提交丢失（条目+dirty 标记一起丢），APP 端 poll 便用服务器旧数据整分区覆盖。
+    // 新流程：写队列(文件,必达) → 回读校验 → pushNow 立即重建快照 → 等 1.2s 提交批次落盘再关。
+    var saving = false;
     function save() {
+      if (saving) return; // 防重复点击
       var t = $('qaText').value.trim();
       if (!t) { toast('先写下要做的事~'); return; }
       if (!listId) { toast('清单不可用，请从 APP 内添加'); return; }
+      saving = true;
+      var btn = $('btnSave');
+      btn.disabled = true;
+      btn.textContent = '保存中…';
       S.itemAdd(listId, t, pickedQ, pickedRole);
       var l = S.list(listId);
       var nid = (l && l.items.length) ? l.items[l.items.length - 1].id : '';
       var time = readTime();
       if (time && nid) S.itemSetTime(listId, nid, time);
-      // 幂等队列：APP 打开回放时按 id 已存在跳过；仅作 localStorage 被远端覆盖时的补写保险
+      if (!nid) { saveFail('保存失败，请重试'); return; }
+      // 回读校验：localStorage 里确实存在该条目才算成功（读不到不关弹窗，保留内容重试）
+      var persisted = false;
+      try {
+        var raw = JSON.parse(localStorage.getItem('mt_lists_v1') || '[]');
+        (Array.isArray(raw) ? raw : []).forEach(function (lst) {
+          ((lst && lst.items) || []).forEach(function (it) { if (it && it.id === nid) persisted = true; });
+        });
+      } catch (e) { persisted = true; } // 回读异常按成功处理，避免误拦
+      if (!persisted) { saveFail('写入未完成，请重试'); return; }
+      // 幂等队列（文件写入，进程被杀也不丢）：localStorage 万一被远端覆盖，APP 打开回放恢复
       try {
         AndroidBridge.appendWidgetOp(JSON.stringify({
           op: 'add', id: nid, text: t, q: pickedQ, roleId: pickedRole,
           time: time, ts: Date.now()
         }));
       } catch (e) { /* 队列失败不影响已写入的数据 */ }
-      // 重建快照并刷新桌面组件，然后关闭弹窗回桌面
+      // 立即重建快照并刷新桌面组件（pushNow 不走防抖，弹窗销毁前必达）
       try {
-        if (window.XJWidget && XJWidget.push) XJWidget.push();
-        AndroidBridge.closePopup('已添加到「' + S.quadTitle(pickedQ) + '」');
-      } catch (e2) {
-        toast('已添加（组件刷新失败，打开 APP 后生效）');
-      }
+        if (window.XJWidget && XJWidget.pushNow) XJWidget.pushNow();
+        else if (window.XJWidget && XJWidget.push) XJWidget.push();
+      } catch (e2) { /* 快照失败不阻断关闭：数据已写入，APP 打开后兜底刷新 */ }
+      // 等 Chromium 的 localStorage 提交批次（~1s）落盘再关，进程被立刻回收也不丢数据
+      setTimeout(function () {
+        try {
+          AndroidBridge.closePopup('已添加到「' + S.quadTitle(pickedQ) + '」');
+        } catch (e3) {
+          toast('已添加');
+          setTimeout(function () { try { AndroidBridge.closePopup(''); } catch (e4) { /* 独立预览 */ } }, 800);
+        }
+      }, 1200);
+    }
+    function saveFail(msg) {
+      saving = false;
+      var btn = $('btnSave');
+      btn.disabled = false;
+      btn.textContent = '保存';
+      toast(msg); // 保留已填内容，用户可直接重试
     }
     $('btnSave').addEventListener('click', save);
     $('qaText').addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); });

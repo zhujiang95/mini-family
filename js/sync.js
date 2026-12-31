@@ -68,7 +68,13 @@ window.XJSync = {
 
   // 启动接入：先拉一次；此后 15 秒轮询 + 窗口聚焦/切回时拉取。
   // 主页（只读镜像分区）与模块页面均调用。
+  // 幂等护栏（2026-12-31）：重复调用只补一次 poll，禁止叠加 setInterval（轮询定时器泄漏）
   init() {
+    if (this._inited) {
+      this.poll();
+      return;
+    }
+    this._inited = true;
     this.poll();
     setInterval(() => this.poll(), 15000);
     window.addEventListener('focus', () => this.poll());

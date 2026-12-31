@@ -1,8 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="43"
-    android:versionName="2.1.15">
+    android:versionCode="44"
+    android:versionName="2.1.16">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
@@ -17,6 +17,11 @@
        + 开机/时间校准重排 + 到点振动 -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+  <!-- 2026-12-31：Android 14+ 上 SCHEDULE_EXACT_ALARM 默认不授予，仅靠它精确闹钟会静默降级为
+       非精确（到点延迟数分钟甚至更久，用户感知即「提醒没触发」）。本应用以提醒为核心能力，
+       声明 USE_EXACT_ALARM 后安装即授予且不可撤销，App 首次排程仍保留 canScheduleExactAlarms
+       检测与降级日志。侧载分发不受商店审核限制。 -->
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
 
