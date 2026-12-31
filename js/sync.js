@@ -14,9 +14,16 @@ window.XJSync = {
     return (s ? s : '') + '/api/data';
   },
 
-  // 设置页「测试连接」：拉取一次并返回 { ok, err }
-  test() {
-    return fetch(this.api(), { cache: 'no-store' })
+  // 设置页「测试连接」：拉取一次并返回 { ok, err }。
+  // base 显式传参（2026-12-31 修复·复测 C1）：测试候选地址期间绝不改写 xj_server——
+  // 原实现在 home.js 里先 setServer 再调本方法，测试返回前的窗口内 15s 轮询 / focus /
+  // 防抖推送会用「未验证的新地址」拉镜像数据甚至把本地脏分区推到错误服务器
+  // （家当分区含账号密码字段，输错成别家同款服务时等于数据外泄）
+  test(input) {
+    let base = (input == null ? XJ.getServer() : String(input)).trim();
+    if (base && !/^https?:\/\//i.test(base)) base = 'http://' + base; // 与 XJ.setServer 同口径
+    base = base.replace(/\/+$/, '');
+    return fetch(base + '/api/data', { cache: 'no-store' })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(remote => {
         if (remote.app && remote.app !== XJ.APP) {

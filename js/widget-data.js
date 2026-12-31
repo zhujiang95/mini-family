@@ -336,7 +336,7 @@
       } else parts.push(due.replace(/-/g, '/') + ' ' + wd); // 跨年带完整年份
     }
     if (tmode === 'allday') parts.push('全天');
-    else if (tmode === 'range') parts.push(st + '-' + et);
+    else if (tmode === 'range') parts.push(st && et ? st + '-' + et : (st || et)); // 缺一边不输出悬空连字符（2026-12-31 修复·复测 C4）
     else if (tmode === 'point' && st) parts.push(st);
     return parts.join(' ');
   }
@@ -577,8 +577,11 @@
       var end = parseD(it.end);
       if (!end) return;
       var left = Math.round((end - today) / 864e5);
-      var line = (it.remindDays > 0 ? it.remindDays : 7); // 提前提醒线（与角标同口径）
-      if (left > line) return; // 已过期（负数）与提醒线内才展示
+      // 提前提醒线（与角标同口径，2026-12-31 修复·复测 C2）：remindDays=0 表示不提前提醒，
+      // 仅到期当天/已过期展示；旧数据未设置该字段沿用缺省 7 天
+      if (it.remindDays > 0) { if (left > it.remindDays) return; }
+      else if (it.remindDays === 0) { if (left > 0) return; }
+      else if (left > 7) return;
       var icon = '📦', catName = BEL_KEY_NAMES[it.key] || '';
       for (var i = 0; i < cats.length; i++) {
         if (cats[i] && cats[i].id === it.catId) { icon = cats[i].icon || icon; catName = cats[i].name || catName; break; }

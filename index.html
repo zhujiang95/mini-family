@@ -136,6 +136,7 @@
     </div>
     <div id="ota-status" class="test-result"></div>
     <div id="ota-verify" class="test-result" hidden></div>
+    <div id="ota-checkmeta" class="test-result"></div>
     <div class="bk-divider">自动更新策略（默认全关，改动即时保存并立即生效）</div>
     <div class="bk-row ota-policy">
       <label class="ota-opt"><input type="checkbox" id="ota-autock">定时自动检查</label>
@@ -149,6 +150,29 @@
       <input id="ota-window" class="ota-win" value="02:00-05:00" aria-label="安装时间窗口 HH:MM-HH:MM">
     </div>
     <div id="ota-policy-status" class="test-result"></div>
+    <div class="bk-divider">远程更新授权码（在本 NAS 页面查看；填到手机 APP 可远程触发更新）</div>
+    <div id="ota-token-viewrow" hidden>
+      <div class="test-result" style="word-break:break-all;user-select:all" id="ota-token-view"></div>
+      <div class="bk-row">
+        <button id="btn-ota-token-copy" class="btn">复制授权码</button>
+        <button id="btn-ota-token-reset" class="btn">重新生成</button>
+      </div>
+    </div>
+    <div id="ota-token-inrow" hidden>
+      <div class="bk-row">
+        <input id="ota-token-in" class="ota-win" style="flex:1" placeholder="粘贴 NAS 设置页显示的远程授权码" aria-label="远程更新授权码">
+      </div>
+      <div id="ota-remote-row" class="bk-row">
+        <button id="btn-ota-rcheck" class="btn">远程检查</button>
+        <button id="btn-ota-rdl" class="btn">远程下载</button>
+        <button id="btn-ota-rinst" class="btn">远程安装</button>
+      </div>
+      <div id="ota-confirm" class="test-result" hidden>
+        确认开始安装？飞牛端服务将短暂重启。
+        <button id="btn-ota-cy" class="btn">确认安装</button>
+        <button id="btn-ota-cn" class="btn">取消</button>
+      </div>
+    </div>
     <div class="bk-divider">手机 APK 安装包（手动下载）</div>
     <div class="bk-row">
       <button id="btn-apk-dl" class="btn">下载 APK</button>
@@ -212,10 +236,10 @@
   <script src="js/lib/lunar.js?v=1.3.0"></script>
   <script src="js/lib/almanac-dict.js?v=1.6.0"></script>
   <script src="js/host.js?v=2.1.0"></script>
-  <script src="js/sync.js?v=1.6.0"></script>
+  <script src="js/sync.js?v=1.6.1"></script>
   <script src="js/roles.js?v=1.0.0"></script>
   <script src="js/weather.js?v=1.3.0"></script>
-  <script src="js/widget-data.js?v=20261231b"></script>
-  <script src="js/home.js?v=20261231a"></script>
+  <script src="js/widget-data.js?v=20261231c"></script>
+  <script src="js/home.js?v=20261231c"></script>
 </body>
 </html>

@@ -6,9 +6,11 @@
 //   · 本地 IndexedDB（库 xjfiles）即时保存兜底，NAS 可达时后台补传 /api/file；
 //   · 读取优先 NAS /pic/<relPath>（长缓存），失败自动回退本地 blob（离线可用）；
 //   · 文件不做压缩/转码，原样保存。
+// v1.1.1（2026-12-31）：removeLocal 删除已上传附件时同步请求服务端删除远端 pic/ 文件
+//   （复测 C3；失败静默，孤儿由清理工具兜底）。旧 API 完全兼容。
 // v1.1.0（2026-12-31）：上传状态机 + 失败原因透出（stateOf/onState）+ 单文件重试（retry），
 //   供模块做上传进度/失败原因/重试入口 UI；旧 API 完全兼容。
-// 模块引入：<script src="../../js/fileservice.js?v=1.1.0"></script>（依赖 window.XJ 与 fetch）。
+// 模块引入：<script src="../../js/fileservice.js?v=1.1.1"></script>（依赖 window.XJ 与 fetch）。
 window.XJFiles = (function () {
   'use strict';
 
@@ -185,10 +187,28 @@ window.XJFiles = (function () {
           .catch(function () { imgEl.style.display = 'none'; });
       }
     },
-    // 删除本地副本（物理文件清理阶段五提供 /api/orphans 工具，此处仅本地）
+    // 删除本地副本；已上传成功的附件同时请求服务端删除远端物理文件
+    // （2026-12-31 修复·复测 C3：原实现只删本地，NAS pic/ 文件永久残留。
+    //  服务端 DELETE /api/file 仅放行 pic/ 目录并做路径防穿越校验；远端删除失败静默，
+    //  不影响记录移除，孤儿文件仍可由清理工具兜底回收）
     removeLocal: function (id) {
       if (objUrls[id]) { try { URL.revokeObjectURL(objUrls[id]); } catch (e) { } delete objUrls[id]; }
-      return tx('readwrite', function (st) { st.delete(id); });
+      var base = serverBase();
+      // 先读记录（拿 relPath/up），再删本地，最后删远端——顺序避免读到已删空记录
+      return open().then(function (db) {
+        return new Promise(function (resolve) {
+          var t = db.transaction(STORE, 'readonly');
+          var rq = t.objectStore(STORE).get(id);
+          rq.onsuccess = function () { resolve(rq.result || null); };
+          rq.onerror = function () { resolve(null); };
+        });
+      }).then(function (rec) {
+        var remote = (base && rec && rec.up && rec.relPath)
+          ? fetch(base + '/api/file?path=' + encodeURIComponent(rec.relPath), { method: 'DELETE' })
+            .catch(function () { /* 远端删除失败静默，孤儿由清理工具兜底 */ })
+          : null;
+        return tx('readwrite', function (st) { st.delete(id); }).then(function () { return remote; });
+      });
     },
     pendingCount: function () {
       return all().then(function (recs) {

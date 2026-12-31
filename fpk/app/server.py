@@ -144,17 +144,22 @@ def _os_code(e):
     return 'unknown'
 
 
-def ota_log(msg):
-    # 追加一行更新日志（客户端「查看日志」经 /api/ota/log 读取），超长裁剪
+OTA_LOG_LOCK = threading.Lock()  # 日志「追加-裁剪」互斥：下载/自动检查/HTTP 线程并发裁剪曾互相丢行
+
+
+def ota_log(msg, level='INFO'):
+    # 追加一行更新日志（客户端「查看日志」经 /api/ota/log 读取），超长裁剪。
+    # 级别 INFO/WARN/ERR（req：日志规范，2026-12-31）：失败场景一律 ERR，告警 WARN
     try:
         path = os.path.join(OTA_DIR, 'ota_update.log')
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write('%s %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
-        with open(path, encoding='utf-8') as f:
-            lines = f.readlines()
-        if len(lines) > OTA_LOG_MAX:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.writelines(lines[-OTA_LOG_MAX:])
+        with OTA_LOG_LOCK:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write('%s [%s] %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), level, msg))
+            with open(path, encoding='utf-8') as f:
+                lines = f.readlines()
+            if len(lines) > OTA_LOG_MAX:
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.writelines(lines[-OTA_LOG_MAX:])
     except OSError:
         pass
 
@@ -166,8 +171,8 @@ def ota_fail(stage, code, msg, extra=None, http=None):
         st['http'] = http
     if extra:
         st.update(extra)
-    ota_log('FAIL stage=%s code=%s http=%s %s %s'
-            % (stage, code, http or '-', msg, json.dumps(extra or {}, ensure_ascii=False)))
+    ota_log('stage=%s code=%s http=%s %s %s'
+            % (stage, code, http or '-', msg, json.dumps(extra or {}, ensure_ascii=False)), 'ERR')
     ota_state(st)
 
 
@@ -201,12 +206,13 @@ def ota_cfg():
             cfg['autoCheck'] = 1 if c['autoCheck'] else 0
         if c.get('autoInstall') in ('off', 'install'):
             cfg['autoInstall'] = c['autoInstall']
-        if isinstance(c.get('checkIntervalH'), int) and 1 <= c['checkIntervalH'] <= 24:
+        # 间隔上限 168h（2026-12-31）：设置页新增「天」单位（7 天=168h），旧值 1-24 天然兼容
+        if isinstance(c.get('checkIntervalH'), int) and 1 <= c['checkIntervalH'] <= 168:
             cfg['checkIntervalH'] = c['checkIntervalH']
         if isinstance(c.get('nightOnly'), int):
             cfg['nightOnly'] = 1 if c['nightOnly'] else 0
         win = str(c.get('installWindow') or '')
-        if re.match(r'^\d{1,2}:\d{2}-\d{1,2}:\d{2}$', win):
+        if _win_ok(win):
             cfg['installWindow'] = win
     except Exception:
         pass
@@ -215,6 +221,45 @@ def ota_cfg():
 
 def ota_state_file():
     return os.path.join(OTA_DIR, 'ota_state.json')
+
+
+def ota_token():
+    # 远程触发授权码（req：APP 远程更新鉴权，2026-12-31）：32 位随机 hex，首次使用自动生成
+    # 并持久化 ota/ota_token.json。同源网页端写操作不走本闸门；仅无 Origin（本机脚本）与
+    # Origin:null（APK file://）的写请求要求携带。授权码不进日志、不随接口外泄（查看限同源）。
+    path = os.path.join(OTA_DIR, 'ota_token.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            t = (json.load(f) or {}).get('token')
+        if t:
+            return str(t)
+    except Exception:
+        pass
+    t = os.urandom(16).hex()
+    try:
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'token': t}, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return t
+
+
+def ota_token_reset():
+    # 重新生成授权码：旧码立即失效（怀疑泄露/换绑设备时用）
+    path = os.path.join(OTA_DIR, 'ota_token.json')
+    t = os.urandom(16).hex()
+    try:
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump({'token': t}, f)
+        os.replace(tmp, path)
+    except OSError as e:
+        return {'ok': False, 'err': str(e)}
+    ota_log('token: reset (previous token revoked)')
+    # 返回新码：携旧码自助重置的远端（APP 换绑）需要拿到新码才能继续触发
+    return {'ok': True, 'token': t}
 
 
 OTA_STATE_LOCK = threading.Lock()  # ota_state 读改写互斥：下载进度线程与自动检查线程并发写曾互相覆盖
@@ -330,11 +375,24 @@ def ota_check():
     cfg = ota_cfg()
     local = local_web_version()
     mirror_mode = False
-    try:
-        rel = _ota_fetch_json('https://api.github.com/repos/%s/releases/latest' % cfg['repo'])
-    except Exception as e:
-        kind, msg, http = _net_reason(e)
-        ota_log('check: api fail code=%s %s' % (kind, msg))
+    ota_log('check: start local=%s repo=%s' % (local, cfg['repo']))
+    # 上次检测时间落盘（req：设置页展示「上次/下次检测」；无论成败都算一次检测动作）
+    ota_state({'checkedAt': int(time.time() * 1000)})
+    kind = msg = http = None
+    rel = None
+    # 检测阶段重试（req：检测重试，2026-12-31）：直连 API 最多 3 次（退避 2s/4s），
+    # 仅网络类错误与匿名限流（403/429）值得重试；其余 http_4xx 重试无意义，直接进镜像兜底
+    for attempt in range(3):
+        try:
+            rel = _ota_fetch_json('https://api.github.com/repos/%s/releases/latest' % cfg['repo'])
+            break
+        except Exception as e:
+            kind, msg, http = _net_reason(e)
+            ota_log('check: api attempt=%d fail code=%s %s' % (attempt + 1, kind, msg), 'WARN')
+            if attempt >= 2 or (kind.startswith('http') and kind not in ('http_403', 'http_429')):
+                break
+            time.sleep(2 * (attempt + 1))
+    if rel is None:
         # GitHub API 不通 → 改走镜像固定地址 releases/latest/download/（免 api.github.com）；
         # 未配 proxy 时也用内置兜底镜像（国内 NAS 直连 GitHub 大概率不通）；
         # 403/429 匿名限流同样走镜像兜底（2026-12-31 体检：限流时段夜间自动检查连续失败）
@@ -391,7 +449,8 @@ def ota_check():
         raise OTAError('Release 里没有 web-dist.zip 更新包（发布不完整）', 'no_asset')
     upd = ver_tuple(remote) > ver_tuple(local)
     force = bool(min_ver) and ver_tuple(min_ver) > ver_tuple(local)
-    info = {'ok': True, 'local': local, 'remote': remote, 'tag': rel.get('tag_name'),
+    info = {'ok': True, 'local': local, 'remote': remote, 'version': remote,
+            'tag': rel.get('tag_name'),
             'notes': notes, 'update': upd, 'force': force, 'asset': asset,
             'minVer': min_ver, 'serverSha256': server_sha, 'mirror': mirror_mode,
             'publishedAt': rel.get('published_at'),
@@ -404,6 +463,11 @@ def ota_check():
         os.replace(tmp, os.path.join(OTA_DIR, 'ota_cache.json'))
     except OSError:
         pass
+    # version 键（2026-12-31 修复）：_ota_work 用 info['version'] 组装安装后自检的
+    # verify['to']，缓存缺该键时 to 恒空串 → 自检版本项恒失败、设置页「上次更新自检」恒异常
+    ota_log('check: done local=%s remote=%s update=%s size=%s%s'
+            % (local, remote, 'yes' if upd else 'no', _fmt_b(asset.get('size') or 0),
+               ' via-mirror' if mirror_mode else ''))
     return info
 
 
@@ -451,7 +515,14 @@ def _ota_download(cfg, asset, cancel):
                 need = int((total_hint or 100 * 1024 * 1024) * 1.2) + 32 * 1024 * 1024
                 _ota_check_disk(need, '下载更新包')
 
-            def prog(msg=None, done=done, total=0, attempt=attempt, resume=False):
+            last_prog = [0.0]  # 进度落盘节流（2026-12-31）：原实现每 64KB 块全量读写一次
+                               # ota_state.json，100MB 包≈1600 次写放大，NAS 介质吃不消
+
+            def prog(msg=None, done=done, total=0, attempt=attempt, resume=False, force=False):
+                now = time.time()
+                if not force and total and 0 < done < total and now - last_prog[0] < 1.0:
+                    return  # 下载中至多 1s 落盘一次；起点/完成/未知总长不节流
+                last_prog[0] = now
                 st = {'stage': 'download', 'attempt': attempt, 'resume': resume,
                       'bytes': {'done': int(done), 'total': int(total or 0)},
                       'msg': msg or ('下载更新包 %s/%s' % (_fmt_b(done), _fmt_b(total) if total else '?'))}
@@ -466,6 +537,7 @@ def _ota_download(cfg, asset, cancel):
                 req = urllib.request.Request(url, headers=headers)
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     resume = r.status == 206 and done > 0
+                    restart = False
                     if r.status == 200:
                         done = 0  # 服务器不支持续传 → 从头下
                     else:
@@ -479,13 +551,27 @@ def _ota_download(cfg, asset, cancel):
                                 ota_log('download: attempt=%d range mismatch start=%s expect=%d rtot=%s hint=%s → restart'
                                         % (attempt, start, done, rtot, total_hint))
                                 done = 0
-                                resume = False
+                                restart = True
                         else:
-                            # 206 但缺 Content-Range（代理剥离响应头）：无法核对续传起点，
-                            # 盲目追加会拼出错位文件 → 按全新下载处理（2026-12-31 体检）
+                            # 206 但缺 Content-Range（代理剥离响应头）：无法核对续传起点
                             ota_log('download: attempt=%d 206 without Content-Range → restart' % attempt)
                             done = 0
-                            resume = False
+                            restart = True
+                    if restart:
+                        # 2026-12-31 修复：请求带了 Range 却对不上断点时，响应流是从旧断点位置
+                        # 开始的内容——原实现仅置 done=0 继续用 'wb' 落盘，清单无 size 时缺少
+                        # 总长核对会产出缺头坏包（只能靠 sha 兜底）→ 丢弃响应、删缓存、
+                        # 下一轮不带 Range 整包重下
+                        try:
+                            os.remove(dst)
+                        except OSError:
+                            pass
+                        if attempt >= retries:
+                            raise OTAError('下载失败：断点校验连续错位（已重试 %d 次），请重新检查更新'
+                                           % retries, 'download_range')
+                        if cancel.wait(2):
+                            raise OTACancel()
+                        continue
                     cl = r.headers.get('Content-Length')
                     if cl:
                         total = (int(cl) + done) if resume else int(cl)
@@ -497,7 +583,7 @@ def _ota_download(cfg, asset, cancel):
                                        % (_fmt_b(total), _fmt_b(total_hint)), 'download_size')
                     prog('下载更新包%s %s/%s' % ('·续传' if resume else '',
                                                 _fmt_b(done), _fmt_b(total) if total else '?'),
-                         done, total, attempt, resume)
+                         done, total, attempt, resume, force=True)
                     ota_log('download: attempt=%d status=%s from_byte=%d total=%s'
                             % (attempt, r.status, done, total or '?'))
                     remaining = int(cl) if cl else None  # 按 Content-Length 精确读，读满即停
@@ -549,14 +635,17 @@ def _ota_download(cfg, asset, cancel):
                 got = _sha256_file(dst)
                 if got != want:
                     ota_log('download: sha mismatch via %s got=%s expect=%s → drop cache & retry next source'
-                            % (clabel, got[:12], want[:12]))
+                            % (clabel, got[:12], want[:12]), 'WARN')
                     try:
                         os.remove(dst)
                     except OSError:
                         pass
                     raise OTAError('下载内容校验失败（源 %s），已清除坏缓存' % clabel, 'download_sha')
-            if tried:
-                ota_log('download: ok via %s (after %s)' % (clabel, ' -> '.join(tried)))
+            else:
+                ota_log('download: no sha256 in manifest, skipped content hash check', 'WARN')
+            ota_log('download: complete %s via %s%s'
+                    % (_fmt_b(os.path.getsize(dst)), clabel,
+                       (' (after %s)' % ' -> '.join(tried)) if tried else ''))
             return
         except OTACancel:
             raise
@@ -650,17 +739,22 @@ def _server_self_update(srv_src, info, stage_dir, dst_zip, verify=None):
         return False, 'server.py 已更新但自动重启失败：%s（重启应用后生效）' % str(e)[:200]
 
 
-def ota_apply_async():
+def ota_apply_async(download_only=False, source='web'):
+    # download_only（2026-12-31，req：远程触发分段）：只下载+校验不入安装段，
+    # 完成后 state=ready 等待「安装」指令再次调用（断点缓存命中，秒级进校验换装）。
+    # source 记触发来源（web/auto/remote）进日志，便于定位是谁发起的更新。
     if not OTA_RUN.acquire(blocking=False):
         st = ota_state()
         st['msg'] = '已有更新任务进行中，请等待完成或先取消'
+        st['busy'] = True
         return st
     OTA_CANCEL.clear()
-    threading.Thread(target=_ota_work, daemon=True).start()
-    return ota_state({'stage': 'starting', 'pct': 0, 'msg': '开始更新'})
+    threading.Thread(target=_ota_work, args=(download_only, source), daemon=True).start()
+    return ota_state({'stage': 'starting', 'pct': 0,
+                      'msg': ('开始下载更新包（不安装）' if download_only else '开始更新')})
 
 
-def _ota_work():
+def _ota_work(download_only=False, source='web'):
     stage = 'prepare'
     try:
         cfg = ota_cfg()
@@ -675,14 +769,15 @@ def _ota_work():
         if min_ver and ver_tuple(min_ver) > ver_tuple(local):
             raise OTAError('当前版本 %s 低于更新包最低要求 %s，不支持该更新包，请整包升级'
                            % (local, min_ver), 'unsupported')
-        ota_log('apply: start local=%s remote=%s mirror=%s'
-                % (local, info.get('remote'), bool(info.get('mirror'))))
+        ota_log('apply: start local=%s remote=%s mirror=%s source=%s%s'
+                % (local, info.get('remote'), bool(info.get('mirror')), source,
+                   ' download-only' if download_only else ''))
         stage = 'download'
         _ota_download(cfg, asset, OTA_CANCEL)
         if OTA_CANCEL.is_set():
             raise OTACancel()
         stage = 'verify'
-        ota_state({'stage': 'verify', 'pct': 0, 'msg': '校验包完整性'})
+        ota_state({'stage': 'verify', 'pct': 30, 'msg': '校验包完整性'})
         dst = os.path.join(OTA_DIR, 'ota_download.zip')
         size = os.path.getsize(dst)
         sha = (asset.get('sha256') or '').split(':')[-1]
@@ -710,7 +805,16 @@ def _ota_work():
                 raise OTAError('更新包格式不符：缺少 www/ 目录，当前版本不支持该包', 'bad_format')
             if OTA_CANCEL.is_set():
                 raise OTACancel()  # CRC 校验耗时，取消请求到达此处也立即生效
+            if download_only:
+                # 远程触发「下载」档（2026-12-31）：到此（哈希/zip CRC/包结构）校验全部通过，
+                # 停在 ready 等待安装指令；再次 apply 时断点缓存命中秒过下载进安装
+                ota_log('apply: download-only done, staged %s for install' % _fmt_b(size))
+                ota_state({'stage': 'ready', 'pct': 100,
+                           'msg': '更新包已下载并校验通过（%s），等待安装' % _fmt_b(size),
+                           'version': str(info.get('version') or info.get('remote') or '')})
+                return
             stage = 'extract'
+            ota_state({'stage': 'extract', 'pct': 70, 'msg': '解压更新包'})
             unzip_bytes = sum(i.file_size for i in z.infolist())
             _ota_check_disk(int(unzip_bytes * 1.3) + 16 * 1024 * 1024, '解压更新包')
             stage_dir = os.path.join(OTA_DIR, 'ota_stage')
@@ -733,7 +837,7 @@ def _ota_work():
                            'bad_format')
         stage = 'swap'
         bak = os.path.join(OTA_DIR, 'www_bak')
-        ota_state({'stage': 'swap', 'pct': 0, 'msg': '替换 www'})
+        ota_state({'stage': 'swap', 'pct': 90, 'msg': '替换 www'})
         if OTA_CANCEL.is_set():
             raise OTACancel()  # 旧目录挪走后不可中断，这是最后一个可取消点
         # 换 www 前给数据留底（req：升级兜底还原源 + 安装后自检的分区基线）：
@@ -754,6 +858,7 @@ def _ota_work():
             os.rename(src, WWWDIR)
         except Exception as e:
             os.rename(bak, WWWDIR)  # 换入失败立即回滚旧版
+            ota_log('swap: new dir rename failed, rolled back old www', 'WARN')
             raise OTAError('替换失败：新目录换入出错（%s），已回滚旧版' % (getattr(e, 'strerror', None) or e),
                            _os_code(e) if _os_code(e) != 'unknown' else 'swap_failed')
         # ---- 两层热更第二层：包内带 server/server.py 时热更服务端自身 ----
@@ -804,6 +909,9 @@ def ota_recover_www():
 
 
 def ota_save_cfg(payload):
+    prev = ota_cfg()  # 旧值快照（2026-12-31 修复）：原先从正被修改的 cfg 里取「旧值」，
+    # autoCheck 那行先执行已覆盖成新值 → 唤醒比较恒相等，只切「定时自动检查」开关不唤醒
+    # 调度线程，最长滞后一个旧周期（默认 6h、最大 24h）才生效
     cfg = ota_cfg()
     for k in ('repo', 'proxy', 'channel'):
         if isinstance(payload.get(k), str):
@@ -813,17 +921,17 @@ def ota_save_cfg(payload):
         cfg['autoCheck'] = 1 if payload.get('autoCheck') in (1, True, '1', 'true') else 0
     if 'autoInstall' in payload:
         cfg['autoInstall'] = 'install' if payload.get('autoInstall') == 'install' else 'off'
-    old_interval, old_auto = cfg.get('checkIntervalH'), cfg.get('autoCheck')
+    old_interval, old_auto = prev.get('checkIntervalH'), prev.get('autoCheck')
     try:
         n = int(payload.get('checkIntervalH'))
-        if 1 <= n <= 24:
+        if 1 <= n <= 168:  # 上限 168h：设置页新增「天」单位（7 天=168h），旧值 1-24 兼容
             cfg['checkIntervalH'] = n
     except (TypeError, ValueError):
         pass
     if 'nightOnly' in payload:
         cfg['nightOnly'] = 1 if payload.get('nightOnly') in (1, True, '1', 'true') else 0
     win = str(payload.get('installWindow') or '')
-    if re.match(r'^\d{1,2}:\d{2}-\d{1,2}:\d{2}$', win):
+    if _win_ok(win):
         cfg['installWindow'] = win
     tmp = os.path.join(OTA_DIR, 'ota_cfg.json.tmp')
     with open(tmp, 'w', encoding='utf-8') as f:
@@ -842,11 +950,19 @@ def ota_save_cfg(payload):
     return {'ok': True, 'cfg': cfg}
 
 
+def _win_ok(win):
+    # installWindow 合法性：HH:MM-HH:MM 且时分范围有效（修复 99:99 之类畸形值可保存，
+    # 致夜间窗口判断形同虚设；2026-12-31）
+    m = re.match(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$', str(win or ''))
+    return bool(m) and int(m.group(1)) < 24 and int(m.group(2)) < 60 \
+        and int(m.group(3)) < 24 and int(m.group(4)) < 60
+
+
 def _in_window(cfg):
     # 当前本地时间是否落在 installWindow（'HH:MM-HH:MM'，支持跨零点如 '22:00-05:00'）
     win = str(cfg.get('installWindow') or '')
     m = re.match(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$', win)
-    if not m:
+    if not _win_ok(win):
         return True
     h1, m1, h2, m2 = (int(x) for x in m.groups())
     cur = time.localtime()
@@ -865,9 +981,12 @@ def _data_snapshot(local_ver):
             return None
         dst = os.path.join(OTA_DIR, 'pre_update_data_%s.json' % (local_ver or 'unknown'))
         shutil.copy2(DATA_FILE, dst)
-        snaps = sorted(n for n in os.listdir(OTA_DIR)
-                       if n.startswith('pre_update_data_') and n.endswith('.json'))
-        for old in snaps[:-3]:
+        # 轮换按修改时间排新→旧（2026-12-31 修复：原按文件名字典序，版本 2.9.5 与 2.10.0
+        # 字典序倒挂，跨位版本升级会误删最新快照、还原选中旧快照）
+        snaps = [n for n in os.listdir(OTA_DIR)
+                 if n.startswith('pre_update_data_') and n.endswith('.json')]
+        snaps.sort(key=lambda n: os.path.getmtime(os.path.join(OTA_DIR, n)), reverse=True)
+        for old in snaps[3:]:
             try:
                 os.remove(os.path.join(OTA_DIR, old))
             except OSError:
@@ -903,7 +1022,11 @@ def _ota_verify_on_boot():
     miss = [s for s in snap_secs if s not in (secs or [])]
     pic_dir = os.path.join(DATA_ROOT, 'pic')
     # pic 目录仅在「存过附件」时才存在：新装无附件 → 目录缺失属正常，只作信息展示不判失败
-    items = [{'name': 'version', 'ok': ver == pv.get('to'), 'detail': ver},
+    # 目标版本兼容（2026-12-31）：2.3.0 及之前的缓存无 version 键 → to 为空串，版本比对恒假；
+    # 目标未知时降级为信息展示不判失败，只比数据/附件项
+    tgt = str(pv.get('to') or '')
+    items = [{'name': 'version', 'ok': (ver == tgt) if tgt else True, 'info': not bool(tgt),
+              'detail': ver + ('' if tgt else '（旧版缓存未记录目标版本，跳过比对）')},
              {'name': 'data', 'ok': secs is not None and not miss,
               'detail': ('解析失败' if secs is None
                          else '%d 分区%s' % (len(secs), ('，缺 ' + ','.join(miss)) if miss else ''))},
@@ -922,7 +1045,8 @@ def _ota_verify_on_boot():
         pass
     ota_log('verify: %s from=%s to=%s %s' % ('ok' if ok else 'FAIL', pv.get('from'),
                                              pv.get('to'),
-                                             json.dumps(items, ensure_ascii=False)))
+                                             json.dumps(items, ensure_ascii=False)),
+            'INFO' if ok else 'ERR')
 
 
 _OTA_AUTO_WAKE = threading.Event()  # 策略保存后 set() 唤醒调度线程，立即按新间隔/开关执行
@@ -952,28 +1076,40 @@ def _ota_auto_loop():
                                              'size': a.get('size'),
                                              'publishedAt': r.get('publishedAt')}})
                     # 自动安装闸门（2026-12-31 收紧）：清单必须带 sha256（无校验和的包不自动换包，
-                    # 手动更新不受限）；再加夜间窗口/锁空闲判断
+                    # 手动更新不受限）；再加夜间窗口判断。锁占用交由 ota_apply_async 内部一次性
+                    # 获取并回传 busy（2026-12-31 修复 TOCTOU：原先先 acquire 探测再 release，
+                    # 真正加锁在 apply 内，间隙手动任务可插队 → auto 静默失败且日志有无痕 start）
                     gate = cfg.get('autoInstall') == 'install' \
                         and bool(str(a.get('sha256') or '').strip()) \
                         and (not cfg.get('nightOnly') or _in_window(cfg))
-                    if gate and OTA_RUN.acquire(blocking=False):
-                        OTA_RUN.release()  # 只探测锁占用，真正加锁在 ota_apply_async 内
+                    if gate:
                         # 与手动链路同口径的磁盘预检：解压后约 1.3 倍 + 16MB 余量
                         try:
                             _ota_check_disk(int(a.get('size') or 0) * 2 + 16 * 1024 * 1024,
                                             '自动安装')
-                            ota_log('auto-install: start (window ok)')
-                            ota_apply_async()
+                            st = ota_apply_async(source='auto')
+                            if st.get('busy'):
+                                ota_log('auto-install: busy, wait next round')
+                            else:
+                                ota_log('auto-install: start (window ok)')
                         except OTAError as e:
-                            ota_log('auto-install: skipped (%s)' % e)
+                            ota_log('auto-install: skipped (%s)' % e, 'WARN')
                     elif cfg.get('autoInstall') == 'install':
-                        ota_log('auto-install: out of window / busy, wait next round')
+                        ota_log('auto-install: out of window / sha missing, wait next round')
                 else:
                     st = ota_state()
                     if st.get('available'):
                         ota_state({'available': None})  # 远端已无更新（或已装上），清提示
             except Exception as e:
-                ota_log('auto-check: fail %s' % str(e)[:120])
+                ota_log('auto-check: fail %s' % str(e)[:120], 'ERR')
+        else:
+            st = ota_state()
+            if st.get('nextCheckAt'):
+                ota_state({'nextCheckAt': None})  # 自动检查已关闭，清掉「下次检测」展示
+        if cfg.get('autoCheck'):
+            # 下次检测时间落盘（req：设置页展示；无论本轮成败，按当前间隔推进）
+            ota_state({'nextCheckAt': int((time.time()
+                        + max(1, int(cfg.get('checkIntervalH') or 6)) * 3600) * 1000)})
         # Event.wait 可被策略保存打断（set()）；返回 True = 配置变更唤醒，记日志便于排查；
         # 超时返回 False = 正常到点轮询。daemon 线程随进程退出。
         if _OTA_AUTO_WAKE.wait(max(1, int(cfg.get('checkIntervalH') or 6)) * 3600):
@@ -988,13 +1124,15 @@ def ota_restore_data():
     # 都重新 load_state()，覆盖后立即生效，无需重启。还原成功自动解除损坏隔离标志。
     global _DATA_CORRUPT
     try:
-        snaps = sorted(n for n in os.listdir(OTA_DIR)
-                       if n.startswith('pre_update_data_') and n.endswith('.json'))
+        snaps = [n for n in os.listdir(OTA_DIR)
+                 if n.startswith('pre_update_data_') and n.endswith('.json')]
+        # 取「最近一份」按修改时间而非文件名（同 _data_snapshot：字典序跨位版本会选错快照）
+        snaps.sort(key=lambda n: os.path.getmtime(os.path.join(OTA_DIR, n)), reverse=True)
     except OSError:
         snaps = []
     if not snaps:
         return {'ok': False, 'err': '没有可用的更新前数据快照'}
-    src = os.path.join(OTA_DIR, snaps[-1])
+    src = os.path.join(OTA_DIR, snaps[0])
     try:
         with open(src, encoding='utf-8') as f:
             json.load(f)  # 还原前先验证快照本身可解析，不拿坏快照盖好数据
@@ -1148,8 +1286,10 @@ def seed_ota_cfg():
         except OSError as e2:
             print('ota config reset failed: %s' % e2, flush=True)
         return
-    if not isinstance(cur, dict) or cur.get('proxy'):
+    if not isinstance(cur, dict) or 'proxy' in cur:
         return
+    # 2026-12-31 修复：只补「键缺失」的旧配置；proxy 显式空串 = 用户选择直连，
+    # 原实现按 cur.get('proxy') 判空会把它当缺失，每次重启复活镜像违背用户意愿
     cur['proxy'] = default.get('proxy', 'https://ghfast.top/')
     tmp = dst + '.tmp'
     try:
@@ -1630,6 +1770,28 @@ class Handler(SimpleHTTPRequestHandler):
         host = (self.headers.get('Host') or '').strip()
         return origin in ('http://' + host, 'https://' + host)
 
+    def _ota_write_authed(self, payload=None):
+        # OTA 写操作鉴权闸门（req：APP 远程触发鉴权，2026-12-31）：
+        #   与 Host 同源的浏览器请求 → 直接放行（NAS 网页端体验零变化）；
+        #   无 Origin（本机脚本）与 Origin:null（APK file:// / 远端工具）→ 必须携带匹配的
+        #   远程授权码（body.token 或 ?token=）。跨源浏览器请求已被 _same_origin_safe 拒，
+        #   到不了这里。授权码只读不写，比对用恒时比较防时序侧信道。
+        origin = (self.headers.get('Origin') or '').strip()
+        if origin and origin != 'null':
+            host = (self.headers.get('Host') or '').strip()
+            return origin in ('http://' + host, 'https://' + host)
+        tok = str((payload or {}).get('token') or '')
+        if not tok:
+            from urllib.parse import urlparse as _u, parse_qs as _q
+            tok = (_q(_u(self.path).query).get('token') or [''])[0]
+        want = ota_token()
+        if not tok or len(tok) != len(want):
+            return False
+        diff = 0  # 恒时比较（普通 == 提前返回存在理论上的时序侧信道）
+        for a, b in zip(tok, want):
+            diff |= ord(a) ^ ord(b)
+        return diff == 0
+
     def send_json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
@@ -1652,6 +1814,16 @@ class Handler(SimpleHTTPRequestHandler):
         if length <= 0 or length > MAX_BODY:
             return None
         return self.rfile.read(length)
+
+    def body_json(self):
+        # body 解析为 JSON（失败/空返回 None）；供鉴权闸门取 body.token
+        raw = self.read_body()
+        if not raw:
+            return None
+        try:
+            return json.loads(raw.decode('utf-8'))
+        except Exception:
+            return None
 
     def do_GET(self):
         path = self.path.split('?')[0]
@@ -1703,7 +1875,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.3.0', 'req_path': self.path,
+                'version': '2.4.0', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -1765,6 +1937,16 @@ class Handler(SimpleHTTPRequestHandler):
             except OSError:
                 lines = []
             return self.send_json(200, {'ok': True, 'lines': lines[-120:], 'path': log_path})
+        if path == '/api/ota/token':
+            # 远程触发授权码查看：仅同源放行——本服务 CORS 为 *，跨源页面本可读任意 GET
+            # 响应，授权码绝不能漏给恶意网页；APK（Origin:null）也不放行，授权码应在 NAS
+            # 网页端查看后填入 APP
+            origin = (self.headers.get('Origin') or '').strip()
+            host = (self.headers.get('Host') or '').strip()
+            if origin and origin != 'null' \
+                    and origin not in ('http://' + host, 'https://' + host):
+                return self.send_json(403, {'ok': False, 'err': '授权码仅限 NAS 同源页面查看'})
+            return self.send_json(200, {'ok': True, 'token': ota_token()})
         if path == '/api/weather':
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
@@ -1843,6 +2025,31 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(405)
         return super().do_HEAD()
 
+    def do_DELETE(self):
+        # 统一文件服务删除（2026-12-31，复测 C3：删除记录后 NAS 端附件残留）：
+        # DELETE /api/file?path=pic/<相对路径>；仅限 pic/ 前缀（norm_photo_rel 防穿越），
+        # CSRF 同源闸门与 POST 一致。客户端删除业务记录时对每个附件调用。
+        path = self.path.split('?')[0]
+        if path != '/api/file':
+            return self.send_error(405)
+        if not self._same_origin_safe():
+            return self.send_json(403, {'ok': False, 'err': '跨站写请求已拒绝（Origin 校验失败）'})
+        from urllib.parse import urlparse, parse_qs, unquote
+        qs = parse_qs(urlparse(self.path).query)
+        rel = norm_photo_rel(unquote(qs.get('path', [''])[0]))
+        if not rel or not rel.startswith('pic/'):
+            return self.send_json(400, {'ok': False, 'err': 'path 必须以 pic/ 开头'})
+        sub = rel[len('pic/'):]  # 与 save_file 同口径剥掉 pic/ 前缀再拼 file_root()——
+        # 客户端传的 relPath 含 pic/ 前缀，不剥会拼成 pic/pic/... 恒 404（2026-12-31 冒烟实测发现）
+        full = resolve_photo_path(file_root(), sub)
+        if not full or not os.path.isfile(full):
+            return self.send_json(404, {'ok': False, 'err': '文件不存在'})
+        try:
+            os.remove(full)
+        except OSError as e:
+            return self.send_json(500, {'ok': False, 'err': str(e)})
+        return self.send_json(200, {'ok': True, 'path': rel})
+
     def do_POST(self):
         path = self.path.split('?')[0]
         if path.startswith('/api/') and not self._same_origin_safe():
@@ -1866,9 +2073,57 @@ class Handler(SimpleHTTPRequestHandler):
             if not full:
                 return self.send_json(400, {'ok': False, 'err': '扩展名不允许或路径非法'})
             return self.send_json(200, {'ok': True, 'path': rel, 'size': len(data)})
+        if path == '/api/ota/remote':
+            # APP/远端设备触发入口（req：远程触发更新，2026-12-31）：body {token, action}。
+            # check=检测新版本；download=只下载+校验（state=ready）；install=走与 NAS 网页端
+            # 完全相同的 apply 全链路（备份/闸门/校验/回滚全部在 NAS 本地执行，APP 只是触发
+            # 入口，无法绕过任何安全策略）。忙时回 busy，APP 据此提示并禁止重复下发。
+            raw = self.read_body()
+            if raw is None:
+                return self.send_json(400, {'ok': False, 'err': 'bad body size'})
+            try:
+                payload = json.loads(raw.decode('utf-8'))
+            except Exception as e:
+                return self.send_json(400, {'ok': False, 'err': str(e)})
+            if not self._ota_write_authed(payload):
+                ota_log('remote: rejected (bad token) from %s' % self.address_string(), 'WARN')
+                return self.send_json(403, {'ok': False, 'err': '授权码无效或不匹配，请到 NAS 设置页核对',
+                                            'code': 'need_token'})
+            action = str(payload.get('action') or '')
+            ota_log('remote: action=%s from %s' % (action, self.address_string()))
+            if action == 'check':
+                try:
+                    return self.send_json(200, {'ok': True, 'result': ota_check()})
+                except OTAError as e:
+                    return self.send_json(200, {'ok': False, 'err': str(e), 'code': e.code})
+            if action == 'download':
+                st = ota_apply_async(download_only=True, source='remote')
+            elif action == 'install':
+                st = ota_apply_async(source='remote')
+            else:
+                return self.send_json(400, {'ok': False, 'err': 'action 必须是 check/download/install'})
+            st['ok'] = not st.get('busy')
+            if st.get('busy'):
+                st['code'] = 'busy'
+            return self.send_json(200, st)
+        if path == '/api/ota/token/reset':
+            # 重新生成远程授权码：同源网页端可直接重置；携带旧授权码也放行（远端自助换绑）
+            if not self._ota_write_authed(self.body_json()):
+                return self.send_json(403, {'ok': False, 'err': '重新生成授权码需要同源访问或携带旧授权码',
+                                            'code': 'need_token'})
+            return self.send_json(200, ota_token_reset())
         if path == '/api/ota/apply':
+            # 写操作鉴权闸门（2026-12-31）：同源网页端放行；无 Origin/Origin:null 须带授权码
+            # （2026-12-31 冒烟修正：原实现不读 body，APP 经 otaPost 带 body.token 的
+            #  远程触发会被误判 need_token）
+            if not self._ota_write_authed(self.body_json()):
+                return self.send_json(403, {'ok': False, 'err': '触发更新需要远程授权码（同源网页端无需）',
+                                            'code': 'need_token'})
             return self.send_json(200, ota_apply_async())
         if path == '/api/ota/cancel':
+            if not self._ota_write_authed(self.body_json()):
+                return self.send_json(403, {'ok': False, 'err': '取消更新需要远程授权码（同源网页端无需）',
+                                            'code': 'need_token'})
             # 取消进行中的更新：下载循环逐块检查取消标记；已下载部分保留供断点续传
             OTA_CANCEL.set()
             return self.send_json(200, {'ok': True, 'state': ota_state()})
@@ -1880,6 +2135,9 @@ class Handler(SimpleHTTPRequestHandler):
                 payload = json.loads(raw.decode('utf-8'))
             except Exception as e:
                 return self.send_json(400, {'ok': False, 'err': str(e)})
+            if not self._ota_write_authed(payload):
+                return self.send_json(403, {'ok': False, 'err': '保存更新策略需要远程授权码（同源网页端无需）',
+                                            'code': 'need_token'})
             return self.send_json(200, ota_save_cfg(payload))
         if path == '/api/ota/restore-data':
             # 运维接口（req：数据兜底还原）：显式调用，从最近更新前快照还原 data.json

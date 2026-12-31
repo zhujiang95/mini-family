@@ -607,6 +607,9 @@
     $('bk-status').textContent = '';
     resetImportBtn();
     loadLocalVersion(); // 每次打开设置刷新当前版本（OTA 更新后重开即见新版）
+    otaStateBoot();     // 每次打开刷新 OTA 状态（2026-12-31 修复：原实现仅页面加载读一次，
+                        // 弹层开关期间服务端的检查结果/进行中任务/自检结果不回显）
+    otaTokenInit();     // 远程授权码环境（NAS 网页=展示，APP/远端=回填输入框）
     $('roles-panel').classList.add('hidden'); // 角色面板恢复折叠
     $('btn-roles-open').textContent = '展开管理角色';
     roleEditId = null; disarmDel();
@@ -647,13 +650,13 @@
   }
 
   function testConnection() {
-    // 先用输入框当前值测试（未保存也能测）
-    const backup = XJ.getServer();
-    XJ.setServer($('inp-server').value);
+    // 2026-12-31 修复（复测 C1·严重）：直接用输入框值发起测试（显式传参），不再先 setServer——
+    // 原实现测试前就把候选地址写进 localStorage，测试返回前的窗口内（最长数秒）15s 轮询 /
+    // focus / 防抖推送会用「未验证的新地址」拉镜像数据甚至把本地脏分区推到错误服务器
+    // （输错成别家 NAS 时家当账号密码字段会明文推出去）；只有「保存」才持久化
     $('test-result').textContent = '测试中…';
-    XJSync.test().then(r => {
+    XJSync.test($('inp-server').value).then(r => {
       $('test-result').textContent = r.ok ? '连接成功' : '失败：' + r.err;
-      if (!r.ok) XJ.setServer(backup); // 测试失败还原旧值
     });
   }
 
@@ -839,10 +842,26 @@
     return n + 'B';
   }
 
+  // 错误码 → 中文短标签（req：分类异常提示，2026-12-31；原文案只显示「错误码 xxx」难定位）
+  const OTA_CODE_TEXT = {
+    dns: '域名解析失败（检查 DNS/外网或配置镜像）', timeout: '连接超时', reset: '连接被重置',
+    refused: '连接被拒绝', ssl: 'SSL 证书错误', net: '网络连接失败',
+    http_403: 'GitHub 限流/被拒', http_404: 'Release 不存在', http_429: 'GitHub 限流',
+    no_info: '无更新信息（请先检查更新）', unsupported: '版本过低需整包升级',
+    download_short: '下载中断', download_size: '包大小与清单不符', download_sha: '下载内容校验失败',
+    download_range: '断点校验错位', verify_failed: 'SHA256 校验不匹配', bad_zip: '更新包损坏',
+    bad_format: '更新包格式不符', disk_full: '磁盘空间不足', permission: '权限不足',
+    extract_failed: '解压失败', swap_failed: '替换失败', need_token: '需要远程授权码',
+    busy: '已有更新任务进行中'
+  };
+  function otaCodeText(code) {
+    return OTA_CODE_TEXT[code] ? OTA_CODE_TEXT[code] + '（' + code + '）' : '错误码 ' + code;
+  }
+
   // 服务端失败信息 → 可排查文案（错误码/阶段/HTTP/进度 + 日志指引）
   function otaFailText(j) {
     const bits = [];
-    if (j && j.code) bits.push('错误码 ' + j.code);
+    if (j && j.code) bits.push(otaCodeText(j.code));
     if (j && j.failStage) bits.push('阶段 ' + j.failStage);
     if (j && j.http) bits.push('HTTP ' + j.http);
     if (j && j.bytes && j.bytes.total) {
@@ -856,25 +875,186 @@
 
   function otaRunning(run) { $('btn-ota-cancel').hidden = !run; }
 
+  // ---------- 远程更新（req：APP 远程触发飞牛更新，2026-12-31） ----------
+  // 本页由 NAS 托管（同源）→ 显示/管理授权码；手机 APP（file://）或跨源页面 → 填授权码 +
+  // 三档远程触发（检查/下载/安装）。APP 仅是触发入口：下载档停在 ready 待装，安装档走
+  // NAS 本地与网页端完全相同的 apply 全链路（备份/闸门/校验/回滚均在 NAS 执行，无法绕过）。
+  function isNasHosted() {
+    const b = apiBase();
+    if (!b) return true; // 显式同源（本机模式）
+    try { return new URL(b, location.href).origin === location.origin; } catch (e) { return false; }
+  }
+  function otaToken() {
+    try { return localStorage.getItem('xj_ota_token') || ''; } catch (e) { return ''; }
+  }
+  // OTA 写请求统一带授权码：同源时服务端不校验（多带无害）；APP/跨源必须带（body.token）
+  function otaPost(url, body) {
+    const payload = Object.assign({}, body || {});
+    const tk = otaToken();
+    if (tk) payload.token = tk;
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' }, // text/plain 免 CORS 预检
+      body: JSON.stringify(payload)
+    }).then(apiJson);
+  }
+  // 上次/下次检测时间（2026-12-31 新增：服务端 checkedAt/nextCheckAt 落 ota_state.json）
+  function showCheckMeta(j) {
+    const el = $('ota-checkmeta');
+    if (!el) return;
+    const f = ms => ms ? new Date(ms).toLocaleString() : '';
+    let t = '上次检测：' + (f(j.checkedAt) || '—');
+    if (j.nextCheckAt) t += '　·　下次自动检测：' + f(j.nextCheckAt);
+    else if (j.cfg && j.cfg.autoCheck) t += '　·　下次自动检测：等待调度';
+    el.textContent = t;
+  }
+  // 检查结果渲染（手动检查与远程检查共用一份文案逻辑）
+  function renderCheckResult(j) {
+    otaInfo = j;
+    if (j.checkedAt) showCheckMeta({ checkedAt: j.checkedAt });
+    const cur = '当前 ' + j.local + '，最新 ' + j.remote + (j.mirror ? '（镜像模式）' : '');
+    if (j.update && j.force) {
+      $('btn-ota-apply').disabled = true;
+      otaStatus('当前版本 ' + j.local + ' 低于更新包最低要求 ' + (j.minVer || '') +
+        '，不支持在线更新，请在飞牛应用中心整包升级。\n' + (j.notes || '').slice(0, 200));
+    } else if (j.update) {
+      $('btn-ota-apply').disabled = false;
+      const meta = [];
+      if (j.asset && j.asset.size) meta.push('大小 ' + fmtBytes(j.asset.size));
+      if (j.publishedAt) meta.push('发布 ' + String(j.publishedAt).slice(0, 10));
+      otaStatus('有新版本！' + cur + (meta.length ? '（' + meta.join(' · ') + '）' : '') +
+        '\n' + (j.notes || '').slice(0, 200));
+    } else {
+      $('btn-ota-apply').disabled = true;
+      otaStatus('已是最新。' + cur);
+    }
+  }
+  function otaTokenInit() {
+    const hosted = isNasHosted();
+    const viewRow = $('ota-token-viewrow');
+    const inRow = $('ota-token-inrow');
+    const remRow = $('ota-remote-row');
+    const conf = $('ota-confirm');
+    if (viewRow) viewRow.hidden = !hosted;
+    if (inRow) inRow.hidden = hosted;
+    if (remRow) remRow.hidden = hosted;
+    if (conf) conf.hidden = true;
+    if (hosted) {
+      fetch(apiBase() + '/api/ota/token').then(apiJson).then(j => {
+        if (j && j.ok) $('ota-token-view').textContent = j.token;
+      }).catch(() => { $('ota-token-view').textContent = '读取失败（NAS 未响应）'; });
+    } else {
+      const inp = $('ota-token-in');
+      if (inp && !inp.value) inp.value = otaToken();
+    }
+  }
+  function bindRemote() {
+    const rc = $('btn-ota-rcheck');
+    const rd = $('btn-ota-rdl');
+    const ri = $('btn-ota-rinst');
+    if (rc) rc.addEventListener('click', () => remoteSend('check', rc));
+    if (rd) rd.addEventListener('click', () => remoteSend('download', rd));
+    if (ri) ri.addEventListener('click', () => {
+      // 远程安装二次确认（req：防误操作）：第一次点弹确认条，确认后才真正下发
+      const bar = $('ota-confirm');
+      if (bar) bar.hidden = false;
+    });
+    const cy = $('btn-ota-cy');
+    if (cy) cy.addEventListener('click', () => {
+      const bar = $('ota-confirm');
+      if (bar) bar.hidden = true;
+      remoteSend('install', $('btn-ota-rinst'));
+    });
+    const cn = $('btn-ota-cn');
+    if (cn) cn.addEventListener('click', () => { const bar = $('ota-confirm'); if (bar) bar.hidden = true; });
+    const cp = $('btn-ota-token-copy');
+    if (cp) cp.addEventListener('click', tokenCopy);
+    const rs = $('btn-ota-token-reset');
+    if (rs) rs.addEventListener('click', tokenReset);
+    const tin = $('ota-token-in');
+    if (tin) tin.addEventListener('change', () => {
+      try { localStorage.setItem('xj_ota_token', (tin.value || '').trim()); } catch (e) { /* 忽略 */ }
+      toast('授权码已保存');
+    });
+  }
+  function remoteGuard(btn) {
+    if (!otaToken()) { otaStatus('请先在「远程授权码」里填入 NAS 设置页显示的授权码'); return null; }
+    if (otaTimer) { otaStatus('更新任务进行中，请等待完成或先取消'); return null; }
+    if (btn && btn.disabled) return null;
+    if (btn) btn.disabled = true;
+    return () => { if (btn) btn.disabled = false; };
+  }
+  function remoteDone(j, action, restore) {
+    if (restore) restore();
+    if (j && j.ok) {
+      if (action === 'check') { renderCheckResult(j.result || {}); return; }
+      // download / install：接上进度轮询（下载档终点 ready，安装档终点 done）
+      otaRunning(true);
+      clearInterval(otaTimer);
+      otaTimer = setInterval(otaPoll, 1200);
+      otaStatus(action === 'download' ? '飞牛端开始下载更新包…' : '飞牛端开始安装更新…');
+    } else if (j && j.code === 'need_token') {
+      otaStatus('授权码无效：请到飞牛端「软件更新」页核对授权码后重新填写');
+    } else if (j && j.code === 'busy') {
+      otaStatus('飞牛端正在更新中，请勿重复操作');
+    } else {
+      otaStatus('远程' + (action === 'check' ? '检查' : action === 'download' ? '下载' : '安装') +
+        '失败：' + ((j && (j.msg || j.err)) || '无法连接飞牛端'));
+    }
+  }
+  function remoteSend(action, btn) {
+    const restore = remoteGuard(btn);
+    if (!restore) return;
+    otaStatus(action === 'check' ? '正在让飞牛端检查新版本…'
+      : action === 'download' ? '正在让飞牛端下载更新包…' : '正在让飞牛端安装更新（服务将短暂重启）…');
+    otaPost(apiBase() + '/api/ota/remote', { action: action })
+      .then(j => remoteDone(j, action, restore))
+      .catch(e => { restore(); otaStatus('无法连接飞牛端：' + e.message + '（检查 NAS 地址与网络）'); });
+  }
+  function tokenCopy() {
+    const t = ($('ota-token-view').textContent || '').trim();
+    if (!t) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(() => toast('授权码已复制'),
+        () => toast('复制失败，请长按手动选择复制'));
+    } else toast('该环境不支持一键复制，请长按手动选择复制');
+  }
+  function tokenReset() {
+    otaPost(apiBase() + '/api/ota/token/reset').then(j => {
+      if (j && j.ok) { toast('已重新生成'); otaTokenInit(); }
+      else otaStatus('重置失败：' + ((j && j.err) || '需要同源访问或携带旧授权码'));
+    }).catch(e => otaStatus('重置失败：' + e.message));
+  }
+
   // ---------- 自动更新策略（2026-12-31）：服务端定时检查线程的策略回显与保存 ----------
   // 2026-12-31 修复：①间隔选项文案带单位（"1 小时"…"24 小时"），单位不再游离在 label 尾部；
   // ②保存回显加请求序号防乱序（连续快速修改多个 POST 并发返回时，旧响应不得覆盖新值）。
   // 服务端 ota_save_cfg 保存间隔/开关变化即唤醒定时线程（_OTA_AUTO_WAKE.set）——
   // 新间隔无需重启立即生效；调度循环重读 cfg 并立即检查一轮后按新间隔重新计时。
   let otaPolicySeq = 0; // 保存请求序号（防乱序回显）
+  // 间隔文案：24h 整倍数显示「天」，其余「小时」（req：间隔支持小时/天，2026-12-31；
+  // 值一律存小时数，服务端白名单 1-168，旧配置 1-24 天然兼容）
+  function intervalLabel(h) { return h % 24 === 0 ? (h / 24) + ' 天' : h + ' 小时'; }
   function otaPolicyFill(cfg) {
     const sel = $('ota-interval');
     if (!sel || !cfg) return;
     if (!sel.options.length) {
-      for (let h = 1; h <= 24; h++) {
+      [[1, 0], [2, 0], [3, 0], [6, 0], [12, 0], [24, 1], [48, 1], [72, 1], [168, 1]].forEach(p => {
         const o = document.createElement('option');
-        o.value = String(h); o.textContent = h + ' 小时';
+        o.value = String(p[0]); o.textContent = intervalLabel(p[0]);
         sel.appendChild(o);
-      }
+      });
     }
     $('ota-autock').checked = !!cfg.autoCheck;
     $('ota-autoinst').checked = cfg.autoInstall === 'install';
-    sel.value = String(cfg.checkIntervalH || 6); // 值=小时数（服务端白名单 1-24）
+    const v = String(cfg.checkIntervalH || 6); // 值=小时数（服务端白名单 1-168）
+    // 旧配置不在预设档位（如 5 小时）：动态补一项再回显，避免下拉显示空白
+    if (!Array.prototype.some.call(sel.options, o => o.value === v)) {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = intervalLabel(+v);
+      sel.appendChild(o);
+    }
+    sel.value = v;
     $('ota-night').checked = !!cfg.nightOnly;
     $('ota-window').value = cfg.installWindow || '02:00-05:00';
   }
@@ -882,26 +1062,32 @@
   function otaPolicySave() {
     const st = $('ota-policy-status');
     const seq = ++otaPolicySeq;
+    const win = ($('ota-window').value || '').trim();
+    // 前端窗口校验（2026-12-31 修复 B12）：服务端对非法窗口静默保留旧值，原实现无校验，
+    // 用户填错时提示「已保存」但窗口值实际没变，夜间安装策略形同虚设
+    const wm = win.match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
+    if (!wm || +wm[1] > 23 || +wm[2] > 59 || +wm[3] > 23 || +wm[4] > 59) {
+      if (st) st.textContent = '安装时间窗口格式应为 HH:MM-HH:MM（0-23 时 0-59 分），如 02:00-05:00，本次未保存';
+      return;
+    }
     const body = {
       autoCheck: $('ota-autock').checked ? 1 : 0,
       autoInstall: $('ota-autoinst').checked ? 'install' : 'off',
       checkIntervalH: +$('ota-interval').value || 6,
       nightOnly: $('ota-night').checked ? 1 : 0,
-      installWindow: ($('ota-window').value || '').trim()
+      installWindow: win
     };
     if (st) st.textContent = '保存中…';
-    fetch(apiBase() + '/api/ota/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' }, // text/plain 免 CORS 预检
-      body: JSON.stringify(body)
-    }).then(apiJson).then(j => {
+    otaPost(apiBase() + '/api/ota/config', body).then(j => {
       if (seq !== otaPolicySeq) return; // 已有更新的保存请求，丢弃旧响应防回显错位
       if (j && j.ok) {
         otaPolicyFill(j.cfg);
         if (st) st.textContent = '已保存并立即生效：自动检查' + (j.cfg.autoCheck ? '开' : '关') +
           ' · 自动安装' + (j.cfg.autoInstall === 'install' ? '开' : '关') +
-          ' · 间隔 ' + (j.cfg.checkIntervalH || 6) + ' 小时' +
+          ' · 间隔 ' + intervalLabel(j.cfg.checkIntervalH || 6) +
           (j.cfg.autoInstall === 'install' && j.cfg.nightOnly ? ' · 夜间 ' + j.cfg.installWindow : '');
+      } else if (st && j && j.code === 'need_token') {
+        st.textContent = '保存失败：' + ((j && j.err) || '需要远程授权码') + '（请在下方「远程授权码」填入后重试）';
       } else if (st) st.textContent = '保存失败：' + ((j && j.err) || '未知错误');
     }).catch(e => {
       if (seq !== otaPolicySeq) return;
@@ -909,12 +1095,13 @@
     });
   }
 
-  // 打开设置时读一次 state：策略回显 + 自动检查发现的新版本提示 + 上次更新自检结果。
-  // 手机 APK 无 NAS 接口时静默失败（OTA 仅 NAS 网页端使用）。
+  // 打开设置/页面加载时读 state：策略回显 + 新版本提示 + 上次更新自检 + 上次/下次检测时间。
+  // APP 内同样可达 NAS 接口（apiBase 即 NAS 地址），无 NAS 时静默失败。
   function otaStateBoot() {
     fetch(apiBase() + '/api/ota/state').then(apiJson).then(j => {
       if (!j) return;
       if (j.cfg) otaPolicyFill(j.cfg);
+      showCheckMeta(j);
       const av = j.available;
       if (av && av.version) {
         otaStatus('自动检查发现新版本 v' + av.version +
@@ -934,7 +1121,13 @@
           el.hidden = true;
         }
       }
-    }).catch(() => { /* 无 NAS 接口（APK 内）忽略 */ });
+      // 有进行中的任务（自动更新/别的设备触发）：接上进度轮询
+      const running = j.stage && ['done', 'fail', 'cancel', 'ready'].indexOf(j.stage) < 0;
+      if (running && !otaTimer) {
+        otaRunning(true);
+        otaTimer = setInterval(otaPoll, 1200);
+      }
+    }).catch(() => { /* 无 NAS 接口时忽略 */ });
   }
 
   function otaCheck() {
@@ -949,29 +1142,12 @@
         otaInfo = null;
         $('btn-ota-apply').disabled = true;
         otaStatus('检查失败：' + ((j && (j.msg || j.err)) || '网络不通') +
-          (j && j.code ? '［错误码 ' + j.code + '］' : '') +
+          (j && j.code ? '［' + otaCodeText(j.code) + '］' : '') +
           (j && j.stale ? '（已显示最近缓存）' : ''));
         done();
         return;
       }
-      otaInfo = j;
-      const cur = '当前 ' + j.local + '，最新 ' + j.remote + (j.mirror ? '（镜像模式）' : '');
-      if (j.update && j.force) {
-        // 低于 minVer：保持「更新」禁用（点了必失败 unsupported），引导整包升级
-        $('btn-ota-apply').disabled = true;
-        otaStatus('当前版本 ' + j.local + ' 低于更新包最低要求 ' + (j.minVer || '') +
-          '，不支持在线更新，请在飞牛应用中心整包升级。\n' + (j.notes || '').slice(0, 200));
-      } else if (j.update) {
-        $('btn-ota-apply').disabled = false;
-        const meta = [];
-        if (j.asset && j.asset.size) meta.push('大小 ' + fmtBytes(j.asset.size));
-        if (j.publishedAt) meta.push('发布 ' + String(j.publishedAt).slice(0, 10));
-        otaStatus('有新版本！' + cur + (meta.length ? '（' + meta.join(' · ') + '）' : '') +
-          '\n' + (j.notes || '').slice(0, 200));
-      } else {
-        $('btn-ota-apply').disabled = true;
-        otaStatus('已是最新。' + cur);
-      }
+      renderCheckResult(j);
       done();
     }).catch(e => { done(); otaStatus('检查失败：' + e.message); });
   }
@@ -980,18 +1156,22 @@
     otaInfo = otaInfo || { update: true }; // 失败重试时 cache 里的 ok=false，但服务端仍可续传下载
     $('btn-ota-apply').disabled = true;
     otaStatus('开始更新…');
-    fetch(apiBase() + '/api/ota/apply', { method: 'POST' })
-      .then(apiJson)
-      .then(() => {
-        clearInterval(otaTimer);
-        otaRunning(true);
-        otaTimer = setInterval(otaPoll, 1200); // 轮询下载/校验/换目录进度
-      })
-      .catch(e => { otaRunning(false); $('btn-ota-apply').disabled = false; otaStatus('更新失败：' + e.message); });
+    otaPost(apiBase() + '/api/ota/apply').then(j => {
+      if (j && j.code === 'need_token') {
+        // 非同源页面（APK/远程）触发本机更新需授权码（2026-12-31 鉴权闸门）
+        $('btn-ota-apply').disabled = false;
+        otaRunning(false);
+        otaStatus('需要远程授权码：请在下方「远程授权码」填入 NAS 设置页显示的授权码后重试');
+        return;
+      }
+      clearInterval(otaTimer);
+      otaRunning(true);
+      otaTimer = setInterval(otaPoll, 1200); // 轮询下载/校验/换目录进度
+    }).catch(e => { otaRunning(false); $('btn-ota-apply').disabled = false; otaStatus('更新失败：' + e.message); });
   }
 
   function otaCancel() {
-    fetch(apiBase() + '/api/ota/cancel', { method: 'POST' })
+    otaPost(apiBase() + '/api/ota/cancel')
       .then(() => otaStatus('正在取消…'))
       .catch(() => { /* 下轮轮询会看到 cancel 状态 */ });
   }
@@ -1008,19 +1188,26 @@
     fetch(apiBase() + '/api/ota/state').then(apiJson).then(j => {
       const stage = j.stage || '';
       const pct = j.pct || 0;
+      const remotePage = !isNasHosted(); // APP/跨源页面：飞牛端换包无需刷新本页
+      const stop = () => { clearInterval(otaTimer); otaTimer = null; otaRunning(false); };
       if (stage === 'done') {
-        clearInterval(otaTimer);
-        otaRunning(false);
-        otaStatus('更新完成（' + (j.version || '') + '），正在刷新…');
-        setTimeout(() => location.reload(true), 1200); // 换包完成，整页强刷拿新资源
+        stop();
+        if (remotePage) otaStatus('飞牛端更新完成（' + (j.version || '') + '），NAS 网页端刷新后生效');
+        else {
+          otaStatus('更新完成（' + (j.version || '') + '），正在刷新…');
+          setTimeout(() => location.reload(true), 1200); // 换包完成，整页强刷拿新资源
+        }
+      } else if (stage === 'ready') {
+        // 远程「下载」档终点：包已就绪，等安装指令（2026-12-31）
+        stop();
+        otaStatus((j.msg || '更新包已下载并校验通过') + '。点「更新」或远程「安装更新」开始安装');
+        $('btn-ota-apply').disabled = false;
       } else if (stage === 'fail') {
-        clearInterval(otaTimer);
-        otaRunning(false);
+        stop();
         otaStatus('更新失败：' + otaFailText(j));
         $('btn-ota-apply').disabled = false; // 「更新」即重试，服务端断点续传
       } else if (stage === 'cancel') {
-        clearInterval(otaTimer);
-        otaRunning(false);
+        stop();
         otaStatus('已取消更新。' + (j.msg || ''));
         $('btn-ota-apply').disabled = false;
       } else if (stage) {
@@ -1029,6 +1216,12 @@
         if (j.bytes && j.bytes.total) extra = ' ' + fmtBytes(j.bytes.done) + '/' + fmtBytes(j.bytes.total) +
           (j.resume ? '·续传' : '') + (j.attempt > 1 ? '·第' + j.attempt + '次' : '');
         otaStatus(name + (pct ? ' ' + pct + '%' : '') + extra + '…');
+      } else {
+        // 空闲兜底（2026-12-31 修复 B11）：state 无 stage（任务被服务重启清掉）时
+        // 原实现轮询永不终止、取消按钮常驻、更新按钮永久禁用
+        stop();
+        $('btn-ota-apply').disabled = false;
+        otaStatus('当前没有进行中的更新任务');
       }
     }).catch(() => { /* 瞬时网络抖动忽略，下轮再查 */ });
   }
@@ -1039,21 +1232,24 @@
     if (!bc || !ba) return;
     bc.addEventListener('click', otaCheck);
     ba.addEventListener('click', otaApply);
-    $('btn-ota-cancel').addEventListener('click', otaCancel);
-    $('btn-ota-log').addEventListener('click', otaLogView);
+    // 2026-12-31 修复 B13：取消/日志按钮补判空（原实现元素缺失时抛 TypeError 中断后续绑定）
+    const bx = $('btn-ota-cancel');
+    if (bx) bx.addEventListener('click', otaCancel);
+    const bl = $('btn-ota-log');
+    if (bl) bl.addEventListener('click', otaLogView);
     const bd = $('btn-apk-dl');
     if (bd) bd.addEventListener('click', function () { apkEnsure(apkDownload); });
-    // 自动更新策略：任一控件变更即保存（离散控件无连续输入，无需防抖；窗口输入框 change 触发）
-    const pv = $('ota-policy-status');
-    if (pv) {
-      ['ota-autock', 'ota-autoinst', 'ota-interval', 'ota-night'].forEach(id => {
-        const el = $(id);
-        if (el) el.addEventListener('change', otaPolicySave);
-      });
-      const win = $('ota-window');
-      if (win) win.addEventListener('change', otaPolicySave);
-    }
-    otaStateBoot(); // 策略回显 + 新版本提示 + 自检结果
+    // 自动更新策略：任一控件变更即保存（离散控件无连续输入，无需防抖；窗口输入框 change 触发）。
+    // 2026-12-31 修复 B13：绑定不再嵌在策略状态行存在性判断里（状态行缺失时策略保存整体失效）
+    ['ota-autock', 'ota-autoinst', 'ota-interval', 'ota-night'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('change', otaPolicySave);
+    });
+    const win = $('ota-window');
+    if (win) win.addEventListener('change', otaPolicySave);
+    bindRemote();   // 远程更新区（NAS 网页=授权码展示；APP/跨源=输入框+三档触发按钮）
+    otaStateBoot(); // 策略回显 + 新版本提示 + 自检结果 + 检测时间 + 任务接管
+    otaTokenInit(); // 授权码环境初始化
     loadLocalVersion(); // 初始化即显示当前版本
   }
 
