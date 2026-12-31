@@ -1,3 +1,10 @@
+v2.1.39（NAS 端更新）—— 自动更新检查间隔即时生效修复
+· 核心修复（改间隔不生效）：调度线程 _ota_auto_loop 用 _OTA_AUTO_WAKE.wait(间隔) 睡眠，但全代码没有任何 .set() 调用——ota_save_cfg 保存新间隔后无法唤醒睡眠中的线程，改小间隔（如 24h→1h）最长要等旧间隔走完才生效（旧实现最长滞后 24 小时），用户感知"选了小时不生效"。修复：①ota_save_cfg 检测到 checkIntervalH 或 autoCheck 变化时 _OTA_AUTO_WAKE.set() 唤醒调度线程——立即按新配置检查一轮再按新间隔重新计时（等效取消旧任务+重注册，无需重启）；②wait 返回 True（被唤醒）后 clear()，防止 Event 残留 set 态导致 wait 立即返回空转烧 CPU；③唤醒与生效均写 ota_update.log（config: schedule woken / auto-check: schedule woken）便于排查
+· 前端（home.js/index.html）：①间隔下拉选项文案改为「1 小时」～「24 小时」，单位不再游离在 label 尾部（消除单位歧义，label 尾部"小时"文字移除）；②保存回显加请求序号（otaPolicySeq）——连续快速修改时多个 POST 并发返回乱序，旧响应直接丢弃不覆盖新值（修复显示错位）；③保存成功提示改为「已保存并立即生效：…间隔 X 小时…」；④策略区标题注明「改动即时保存并立即生效」
+· 版本修正：/api/debug 的 version 字符串积欠（2.1.36）→ 2.1.39，与 fpk/manifest 一致
+· 兼容性：checkIntervalH 为 v2.1.37 新增字段（小时制 1-24 白名单校验、缺失默认 6），不存在天级历史配置，旧配置升级后不丢不重置；配置结构与 /api/ota/config、/api/ota/state 协议未变；自动检查/手动检查/下载/校验/夜间窗口/失败回滚链路零改动
+· 自测：py_compile 通过；调度唤醒单测（保存 24h→1h 后 wait 立即返回并 clear，间隔不变不唤醒）通过；node --check home.js 通过
+
 v2.1.38（NAS 端 / 手机 APK 更新）—— APK 2.1.16：四象限新增丢失修复 + 定时提醒链路加固
 · 四象限组件「＋」快捷新增持久化修复（三重竞态）：①弹窗保存后毫秒级关闭，快照 200ms 防抖定时器随 WebView 销毁失效，组件看不到新条目——新增 XJWidget.pushNow 立即重建快照不走防抖；②Chromium localStorage 约 1 秒批量提交磁盘，弹窗关闭后进程若被桌面清理，末批提交（条目+同步 dirty 标记）一起丢，APP 打开后同步按非 dirty 分支用服务器旧数据整分区覆盖——新保存流程改为「写幂等队列→回读 localStorage 校验→立即重建快照→延时 1.2s 等提交落盘再关闭」，保存中按钮置「保存中…」防重复点击，校验不过不关弹窗保留内容；弹窗 Activity onDestroy 显式 webView.destroy() 触发 DOM storage 冲刷；③APP 的 memo-todo 页驻留后台时，桌面弹窗（同进程另一 WebView）写入的 localStorage 内存态不可见——页面回前台/聚焦时先 store.reload() 重读再渲染
 · memo-todo v1.6.3：重复任务勾选完成后生成的下一次条目此前丢失提醒设置（remind 字段未继承），重复事项只提醒第一次——现已完整继承提前量组合；提醒排程结果/通知权限/精确闹钟授权状态输出可排查日志（logcat tag ReminderHelper + chromium console）

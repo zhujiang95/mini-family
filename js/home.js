@@ -857,25 +857,31 @@
   function otaRunning(run) { $('btn-ota-cancel').hidden = !run; }
 
   // ---------- 自动更新策略（2026-12-31）：服务端定时检查线程的策略回显与保存 ----------
+  // 2026-12-31 修复：①间隔选项文案带单位（"1 小时"…"24 小时"），单位不再游离在 label 尾部；
+  // ②保存回显加请求序号防乱序（连续快速修改多个 POST 并发返回时，旧响应不得覆盖新值）。
+  // 服务端 ota_save_cfg 保存间隔/开关变化即唤醒定时线程（_OTA_AUTO_WAKE.set）——
+  // 新间隔无需重启立即生效；调度循环重读 cfg 并立即检查一轮后按新间隔重新计时。
+  let otaPolicySeq = 0; // 保存请求序号（防乱序回显）
   function otaPolicyFill(cfg) {
     const sel = $('ota-interval');
     if (!sel || !cfg) return;
     if (!sel.options.length) {
       for (let h = 1; h <= 24; h++) {
         const o = document.createElement('option');
-        o.value = String(h); o.textContent = String(h);
+        o.value = String(h); o.textContent = h + ' 小时';
         sel.appendChild(o);
       }
     }
     $('ota-autock').checked = !!cfg.autoCheck;
     $('ota-autoinst').checked = cfg.autoInstall === 'install';
-    sel.value = String(cfg.checkIntervalH || 6);
+    sel.value = String(cfg.checkIntervalH || 6); // 值=小时数（服务端白名单 1-24）
     $('ota-night').checked = !!cfg.nightOnly;
     $('ota-window').value = cfg.installWindow || '02:00-05:00';
   }
 
   function otaPolicySave() {
     const st = $('ota-policy-status');
+    const seq = ++otaPolicySeq;
     const body = {
       autoCheck: $('ota-autock').checked ? 1 : 0,
       autoInstall: $('ota-autoinst').checked ? 'install' : 'off',
@@ -889,14 +895,18 @@
       headers: { 'Content-Type': 'text/plain' }, // text/plain 免 CORS 预检
       body: JSON.stringify(body)
     }).then(apiJson).then(j => {
+      if (seq !== otaPolicySeq) return; // 已有更新的保存请求，丢弃旧响应防回显错位
       if (j && j.ok) {
         otaPolicyFill(j.cfg);
-        if (st) st.textContent = '已保存：自动检查' + (j.cfg.autoCheck ? '开' : '关') +
+        if (st) st.textContent = '已保存并立即生效：自动检查' + (j.cfg.autoCheck ? '开' : '关') +
           ' · 自动安装' + (j.cfg.autoInstall === 'install' ? '开' : '关') +
-          ' · 间隔 ' + j.cfg.checkIntervalH + 'h' +
+          ' · 间隔 ' + (j.cfg.checkIntervalH || 6) + ' 小时' +
           (j.cfg.autoInstall === 'install' && j.cfg.nightOnly ? ' · 夜间 ' + j.cfg.installWindow : '');
       } else if (st) st.textContent = '保存失败：' + ((j && j.err) || '未知错误');
-    }).catch(e => { if (st) st.textContent = '保存失败：' + e.message; });
+    }).catch(e => {
+      if (seq !== otaPolicySeq) return;
+      if (st) st.textContent = '保存失败：' + e.message;
+    });
   }
 
   // 打开设置时读一次 state：策略回显 + 自动检查发现的新版本提示 + 上次更新自检结果。

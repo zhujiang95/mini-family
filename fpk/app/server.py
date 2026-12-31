@@ -775,6 +775,7 @@ def ota_save_cfg(payload):
         cfg['autoCheck'] = 1 if payload.get('autoCheck') in (1, True, '1', 'true') else 0
     if 'autoInstall' in payload:
         cfg['autoInstall'] = 'install' if payload.get('autoInstall') == 'install' else 'off'
+    old_interval, old_auto = cfg.get('checkIntervalH'), cfg.get('autoCheck')
     try:
         n = int(payload.get('checkIntervalH'))
         if 1 <= n <= 24:
@@ -790,6 +791,13 @@ def ota_save_cfg(payload):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(cfg, f, ensure_ascii=False)
     os.replace(tmp, os.path.join(OTA_DIR, 'ota_cfg.json'))
+    # 调度即时生效（2026-12-31 修复）：检查间隔或开关变化时唤醒定时线程——
+    # 旧实现调度线程睡满旧间隔才读到新配置，改小间隔（如 24h→1h）最长滞后 24h。
+    # 唤醒后循环立即按新配置检查一轮，再按新间隔重新计时（等效取消旧任务+重注册）。
+    if (cfg.get('checkIntervalH'), cfg.get('autoCheck')) != (old_interval, old_auto):
+        _OTA_AUTO_WAKE.set()
+        ota_log('config: schedule woken, interval %s->%sh autoCheck %s->%s'
+                % (old_interval, cfg['checkIntervalH'], old_auto, cfg['autoCheck']))
     ota_log('config: saved autoCheck=%s autoInstall=%s interval=%sh nightOnly=%s win=%s'
             % (cfg['autoCheck'], cfg['autoInstall'], cfg['checkIntervalH'],
                cfg['nightOnly'], cfg['installWindow']))
@@ -879,12 +887,19 @@ def _ota_verify_on_boot():
                                              json.dumps(items, ensure_ascii=False)))
 
 
+_OTA_AUTO_WAKE = threading.Event()  # 策略保存后 set() 唤醒调度线程，立即按新间隔/开关执行
+
+
 def _ota_auto_loop():
     # 定时自动检查/自动安装（req 自动更新）：后台 daemon 线程，启动 2 分钟后首查，
     # 之后按 checkIntervalH 循环。检查只读 Release（写缓存+提示，不下载）；
     # autoInstall='install' 且通过闸门（夜间窗口/磁盘充足/锁空闲/无手动任务）时，
     # 复用与手动更新完全相同的 ota_apply_async 全链路（锁/取消/错误分类/回滚全继承）。
     # 任何异常只记日志并等下一轮，绝不重试风暴；策略默认全关，未开启时本线程近零开销。
+    # 改间隔立即生效（2026-12-31 修复）：旧实现 sleep 整个旧间隔，改小后（如 24h→1h）
+    # 最长滞后一个旧周期才生效；现在 ota_save_cfg 保存间隔/开关变化时 set() 本 Event，
+    # wait 立即返回 → 循环顶部重读 cfg 按新配置执行（并立即检查一次），随后 clear()
+    # 防止 Event 残留 set 态导致 wait 空转烧 CPU。
     time.sleep(120)
     while True:
         cfg = ota_cfg()
@@ -918,11 +933,12 @@ def _ota_auto_loop():
                         ota_state({'available': None})  # 远端已无更新（或已装上），清提示
             except Exception as e:
                 ota_log('auto-check: fail %s' % str(e)[:120])
-        # Event.wait 可被未来扩展打断；daemon 线程随进程退出
-        _OTA_AUTO_WAKE.wait(max(1, int(cfg.get('checkIntervalH') or 6)) * 3600)
-
-
-_OTA_AUTO_WAKE = threading.Event()
+        # Event.wait 可被策略保存打断（set()）；返回 True = 配置变更唤醒，记日志便于排查；
+        # 超时返回 False = 正常到点轮询。daemon 线程随进程退出。
+        if _OTA_AUTO_WAKE.wait(max(1, int(cfg.get('checkIntervalH') or 6)) * 3600):
+            _OTA_AUTO_WAKE.clear()
+            ota_log('auto-check: schedule woken (config changed), apply new interval=%sh'
+                    % (ota_cfg().get('checkIntervalH') or 6))
 
 
 def ota_restore_data():
@@ -1599,7 +1615,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.36', 'req_path': self.path,
+                'version': '2.1.39', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,

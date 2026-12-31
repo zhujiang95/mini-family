@@ -136,14 +136,14 @@
     </div>
     <div id="ota-status" class="test-result"></div>
     <div id="ota-verify" class="test-result" hidden></div>
-    <div class="bk-divider">自动更新策略（默认全关，改动即时保存）</div>
+    <div class="bk-divider">自动更新策略（默认全关，改动即时保存并立即生效）</div>
     <div class="bk-row ota-policy">
       <label class="ota-opt"><input type="checkbox" id="ota-autock">定时自动检查</label>
       <label class="ota-opt"><input type="checkbox" id="ota-autoinst">自动下载安装</label>
     </div>
     <div class="bk-row ota-policy">
-      <label class="ota-opt">间隔
-        <select id="ota-interval" aria-label="检查间隔小时"></select> 小时
+      <label class="ota-opt">检查间隔
+        <select id="ota-interval" aria-label="检查间隔"></select>
       </label>
       <label class="ota-opt"><input type="checkbox" id="ota-night">仅夜间窗口</label>
       <input id="ota-window" class="ota-win" value="02:00-05:00" aria-label="安装时间窗口 HH:MM-HH:MM">
