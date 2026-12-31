@@ -1,8 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zhujiang.xiaojiating"
-    android:versionCode="44"
-    android:versionName="2.1.16">
+    android:versionCode="45"
+    android:versionName="2.1.17">
 
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
 
@@ -17,6 +17,10 @@
        + 开机/时间校准重排 + 到点振动 -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+  <!-- 2026-12-31 提醒修复：点「去加白」时弹系统电池优化白名单确认框（用户主动触发才弹，
+       不主动打扰；侧载分发不受商店审核限制）。国产 ROM 电池优化拦截 AlarmManager 是
+       「通知权限已开但收不到提醒」的最常见根因，必须能引导用户一键加白。 -->
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
   <!-- 2026-12-31：Android 14+ 上 SCHEDULE_EXACT_ALARM 默认不授予，仅靠它精确闹钟会静默降级为
        非精确（到点延迟数分钟甚至更久，用户感知即「提醒没触发」）。本应用以提醒为核心能力，
        声明 USE_EXACT_ALARM 后安装即授予且不可撤销，App 首次排程仍保留 canScheduleExactAlarms

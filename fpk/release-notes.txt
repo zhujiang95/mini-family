@@ -1,3 +1,10 @@
+v2.3.0（APK 2.1.17/vc45 + memo-todo v1.6.5）—— 事项提醒「已授权仍收不到」修复
+· 根因排查：①主因=国产 ROM 电池优化/自启动管理拦截 AlarmManager（通知权限 granted 但后台/杀进程后闹钟广播不达），旧版 reminderEnv 仅检测通知权限+精确闹钟，电池策略完全未覆盖也无引导；②次因=通知渠道被用户单独关闭（POST_NOTIFICATIONS granted 但渠道 importance=NONE，且 createNotificationChannel 对已存在渠道不生效无法自愈）→ 两者都静默失败。旧调度链路本身正确（替换式排程/先撤后注/启动+开机重排均已在 v2.1.38 落地），本次为可观测性与引导补齐
+· 原生（APK 2.1.17/vc45）：①Manifest 新增 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（点「去加白」弹系统确认框用，仅用户主动触发；侧载不受商店审核限制）；②ReminderHelper 新增持久化调度日志 filesDir/reminder_log.json（环形 ≤200 条，synchronized+原子写，事件 set/reg/skip/ok/fail/cancel 含 id、提醒时刻、失败原因；写失败仅 logcat 不影响主链路）+ notifyItem 渠道关闭检测（importance==NONE 记 fail:channel_off）；③MainActivity reminderEnv 增加 battery（isIgnoringBatteryOptimizations）/channel（on|off|na）字段、新增 openBatterySettings（确认框失败回退电池优化列表页）与 reminderLog 桥方法；④ReminderReceiver 触发状态由 notifyItem 的 ok/fail 承载
+· JS（memo-todo v1.6.5）：①refreshReminderEnv 落 mt_battery_ok/mt_channel（旧 APK 无新字段不写，提示行不出现，向后兼容）；②提醒设置页新增电池未加白行（去加白）、渠道关闭行（去开启）、常驻电池策略说明文案；③条目时间保存成功轻提示「时间已更新 · 提醒已设置 ⏰」（设了提醒时）；④notifyMissedReminders 错过回看 24h→72h（更早过期项不再静默丢弃，超 72h 仍丢弃防隔月轰炸）；⑤我的页新增「提醒与通知」卡（权限状态一览 + 提醒调度日志入口，弹层展示最近 50 条新→旧；无桥环境隐藏）
+· 兼容性：调度日志为 APK 侧私有文件不进同步分区；reminders.json/todo.lists 结构零变更；旧事项缺 remind 字段由 normItem 归一为 []（既有行为）；同步合并策略未动；NAS 网页端无 AndroidBridge 新方法入口自动隐藏；OTA 协议未变
+· 自测：javac 编译通过（9 源文件）；JS node --check 全过；build-apk 产出 mini-family-v2.1.17.apk；提醒断言脚本全过（见版本说明）
+
 v2.2.0（NAS 端 / 各模块更新）—— 全项目体检批次修复（60+ 项，无破坏性数据迁移）
 · 服务端 server.py 加固：①数据损坏保护——load_state 解析失败时把 data.json 改名 .corrupt-<ts> 留底、置 _DATA_CORRUPT 标志，GET /api/data 返回 corrupt 标记，POST 拒写 503（宁可同步失败不静默覆盖坏数据），POST /api/ota/restore-data 恢复成功自动复位标志，do_migrate 损坏时拒迁移；②CSRF——新增 _same_origin_safe()，POST /api/* 校验 Origin（无 Origin/null 放行兼容 curl 与 APK file://，跨源 403）；③分区名白名单 ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ 防路径/键注入；④OTA 状态读写加 OTA_STATE_LOCK 互斥、ota_cache.json 原子写、ver_tuple 支持预发布后缀排序、镜像兜底扩展到 http_403/429、206 缺 Content-Range 时重下、下载退避可取消、_server_self_update 无 serverSha256 拒热更（防 RCE）、解压后校验 www 结构（index.html+version.txt）、autoInstall 要求清单带 sha256、快照 60s 节流、save_file 临时名唯一化；⑤/pic/ 读取 unquote 编码路径
 · 自动更新入口（home.js）：检查按钮防重入；force 整包场景禁用「立即安装」并提示走飞牛应用中心

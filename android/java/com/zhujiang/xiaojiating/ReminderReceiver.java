@@ -5,7 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
-/** 提醒到点广播（AlarmManager 触发）→ 弹系统通知；渠道/点击跳转见 ReminderHelper.notifyItem */
+/** 提醒到点广播（AlarmManager 触发）→ 弹系统通知；渠道/点击跳转见 ReminderHelper.notifyItem。
+ *  2026-12-31：触发事件写入持久化调度日志（排查「注册了但没触发」vs「触发了但没弹」）。 */
 public class ReminderReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {

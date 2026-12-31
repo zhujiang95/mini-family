@@ -3,6 +3,8 @@ package com.zhujiang.xiaojiating;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ComponentName;
@@ -15,6 +17,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.util.Log;
@@ -608,8 +611,11 @@ public class MainActivity extends Activity {
             return "ok";
         }
 
-        /** 提醒环境快照（2026-12-31）：JSON {notif:'granted'|'denied', exact:true|false}，
-         *  JS 侧落 localStorage 供提醒设置页展示提示与「去设置」入口 */
+        /** 提醒环境快照（2026-12-31）：JSON {notif:'granted'|'denied', exact:bool,
+         *  battery:bool（电池优化白名单）, channel:'on'|'off'|'na'（通知渠道开关）}，
+         *  JS 侧落 localStorage 供提醒设置页展示提示与「去设置」入口。
+         *  国产 ROM 电池优化拦截 AlarmManager 是「权限已开但收不到提醒」的最常见根因，
+         *  渠道被用户单独关闭是次常见根因（POST_NOTIFICATIONS granted 但渠道 off 静默）。 */
         @JavascriptInterface
         public String reminderEnv() {
             boolean notif = true;
@@ -620,14 +626,64 @@ public class MainActivity extends Activity {
             boolean exact = true;
             AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
             if (Build.VERSION.SDK_INT >= 31 && am != null) exact = am.canScheduleExactAlarms();
+            boolean battery = true;
+            if (Build.VERSION.SDK_INT >= 23) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            }
+            String channel = "na";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    NotificationChannel ch = nm.getNotificationChannel(ReminderHelper.CHANNEL);
+                    channel = ch == null ? "na"
+                            : (ch.getImportance() == NotificationManager.IMPORTANCE_NONE ? "off" : "on");
+                }
+            }
             JSONObject o = new JSONObject();
             try {
                 o.put("notif", notif ? "granted" : "denied");
                 o.put("exact", exact);
+                o.put("battery", battery);
+                o.put("channel", channel);
             } catch (Exception ignored) {
             }
-            Log.i("Reminder", "提醒环境: notif=" + o.optString("notif") + " exact=" + exact);
+            Log.i("Reminder", "提醒环境: notif=" + o.optString("notif") + " exact=" + exact
+                    + " battery=" + battery + " channel=" + channel);
             return o.toString();
+        }
+
+        /** 打开电池优化白名单（2026-12-31 提醒修复）：优先弹系统确认框一键加白
+         *  （REQUEST_IGNORE_BATTERY_OPTIMIZATIONS，用户点引导才弹，不主动打扰），
+         *  ROM 不支持时回退电池优化列表页让用户手动找。 */
+        @JavascriptInterface
+        public void openBatterySettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            startActivity(new Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + getPackageName())));
+                            return;
+                        }
+                    } catch (Exception e) {
+                        Log.w("Reminder", "请求电池优化白名单失败，回退设置列表页", e);
+                    }
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception e) {
+                        Log.w("Reminder", "打开电池优化设置失败", e);
+                    }
+                }
+            });
+        }
+
+        /** JS 调用（memo-todo 我的页）：读取最近提醒调度日志（JSON 数组，时间正序；环形 ≤200 条） */
+        @JavascriptInterface
+        public String reminderLog() {
+            return ReminderHelper.readLog(MainActivity.this);
         }
 
         /** 打开系统通知设置页（通知权限被拒后，提醒设置页引导入口；不主动反复弹窗） */

@@ -31,9 +31,83 @@ import java.util.List;
 public final class ReminderHelper {
     private static final String TAG = "ReminderHelper";
     private static final String FILE = "reminders.json";
+    private static final String LOG_FILE = "reminder_log.json";
+    private static final Object LOG_LOCK = new Object();
+    private static final int LOG_MAX = 200; // 调度日志环形上限，防无限膨胀
     public static final String CHANNEL = "reminders";
 
     private ReminderHelper() {
+    }
+
+    /* ---------- 持久化调度日志（2026-12-31 修复）----------
+     * 记录每条提醒的注册/触发/取消/失败状态到 filesDir/reminder_log.json（环形 ≤200 条），
+     * 经 AndroidBridge.reminderLog() 供「我的」页查看——旧版只进 logcat，用户侧无从排查
+     * 「到底注册没注册、触发没触发」。写失败仅 logcat，绝不影响提醒主链路。 */
+    /** type: set 全量下发 / reg 已注册 / skip 过期跳过 / fire 到点触发 /
+     *  ok 通知已发 / fail 失败（info=原因）/ cancel 撤销（info=条数） */
+    private static void logEvent(Context ctx, String type, String id, long at, String info) {
+        synchronized (LOG_LOCK) {
+            FileOutputStream fo = null;
+            try {
+                JSONArray arr = new JSONArray(readFile(new File(ctx.getFilesDir(), LOG_FILE)));
+                JSONObject o = new JSONObject();
+                o.put("t", type);
+                o.put("ts", System.currentTimeMillis());
+                if (id != null && !id.isEmpty()) o.put("id", id);
+                if (at > 0) o.put("at", at);
+                if (info != null && !info.isEmpty()) o.put("info", info);
+                arr.put(o);
+                while (arr.length() > LOG_MAX) arr.remove(0);
+                byte[] data = arr.toString().getBytes("UTF-8");
+                File tmp = new File(ctx.getFilesDir(), LOG_FILE + ".tmp");
+                fo = new FileOutputStream(tmp);
+                fo.write(data);
+                fo.flush();
+                fo.getFD().sync();
+                fo.close();
+                fo = null;
+                if (!tmp.renameTo(new File(ctx.getFilesDir(), LOG_FILE))) {
+                    throw new IllegalStateException("rename failed");
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "logEvent failed", e);
+            } finally {
+                if (fo != null) {
+                    try {
+                        fo.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    /** JS 读取调度日志（JSON 数组，时间正序；UI 侧倒序展示最近记录） */
+    public static String readLog(Context ctx) {
+        synchronized (LOG_LOCK) {
+            try {
+                String s = readFile(new File(ctx.getFilesDir(), LOG_FILE));
+                return s == null ? "[]" : new JSONArray(s).toString();
+            } catch (Exception e) {
+                return "[]"; // 损坏即视为空，UI 不展示旧账
+            }
+        }
+    }
+
+    /** 读文本文件；不存在返回 null，解析交给调用方 */
+    private static String readFile(File f) {
+        try {
+            if (!f.exists()) return null;
+            FileInputStream fi = new FileInputStream(f);
+            BufferedReader r = new BufferedReader(new InputStreamReader(fi, "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            r.close();
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** JS 全量下发：替换持久化清单并重排全部闹钟（替换式，天然幂等），返回 "ok:N"/"err:..."
@@ -55,10 +129,12 @@ public final class ReminderHelper {
             }
             save(ctx, list);
             rescheduleAll(ctx);
+            logEvent(ctx, "set", null, 0, "new=" + list.size() + ",cancel=" + old.size());
             Log.i(TAG, "setReminders ok: 新清单 " + list.size() + " 条，撤销旧 " + old.size() + " 条");
             return "ok:" + list.size();
         } catch (Exception e) {
             Log.w(TAG, "setReminders failed", e);
+            logEvent(ctx, "fail", null, 0, "set:" + e.getMessage());
             return "err:" + e.getMessage();
         }
     }
@@ -87,6 +163,7 @@ public final class ReminderHelper {
                 long ts = o.optLong("ts", 0);
                 if (ts <= System.currentTimeMillis()) {
                     skippedPast++; // 过去时间系统不排程，错过提醒由页面打开时补提示
+                    logEvent(ctx, "skip", o.optString("id", ""), ts, "past");
                     continue;
                 }
                 Intent i = new Intent(ctx, ReminderReceiver.class);
@@ -99,6 +176,8 @@ public final class ReminderHelper {
                 if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ts, pi);
                 else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ts, pi);
                 scheduled++;
+                logEvent(ctx, "reg", o.optString("id", ""), ts,
+                        exact ? "exact" : "inexact");
                 Log.i(TAG, "排程 " + o.optString("id", "") + " @ " + ts
                         + " (+" + ((ts - System.currentTimeMillis()) / 1000) + "s)");
             }
@@ -125,6 +204,7 @@ public final class ReminderHelper {
                     android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 Log.w(TAG, "通知未发送（通知权限未授予）: " + id + " " + title);
+                logEvent(ctx, "fail", id, 0, "no_permission");
                 return;
             }
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -134,6 +214,14 @@ public final class ReminderHelper {
                         NotificationManager.IMPORTANCE_HIGH);
                 ch.enableVibration(true);
                 nm.createNotificationChannel(ch);
+                // 渠道被系统/用户关闭时 createNotificationChannel 不会恢复重要性（系统忽略），
+                // 只能检测并引导用户去设置开启——这是「权限已给仍静默」的次常见根因
+                NotificationChannel cur = nm.getNotificationChannel(CHANNEL);
+                if (cur != null && cur.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                    Log.w(TAG, "通知未发送（通知渠道已被关闭）: " + id);
+                    logEvent(ctx, "fail", id, 0, "channel_off");
+                    return;
+                }
             }
             Intent tap = new Intent(ctx, MainActivity.class);
             tap.putExtra("open", "memo-todo");
@@ -152,9 +240,11 @@ public final class ReminderHelper {
                     .setAutoCancel(true);
             if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH);
             nm.notify(("n_" + id).hashCode(), b.build());
+            logEvent(ctx, "ok", id, 0, "");
             Log.i(TAG, "通知已发出: " + id + " " + title + (tid == null || tid.isEmpty() ? "" : " (直达 " + tid + ")"));
         } catch (Exception e) {
             Log.w(TAG, "notifyItem failed", e);
+            logEvent(ctx, "fail", id, 0, "notify:" + e.getMessage());
         }
     }
 
