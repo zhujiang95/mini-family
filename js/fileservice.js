@@ -6,7 +6,9 @@
 //   · 本地 IndexedDB（库 xjfiles）即时保存兜底，NAS 可达时后台补传 /api/file；
 //   · 读取优先 NAS /pic/<relPath>（长缓存），失败自动回退本地 blob（离线可用）；
 //   · 文件不做压缩/转码，原样保存。
-// 模块引入：<script src="../../js/fileservice.js?v=1.0.0"></script>（依赖 window.XJ 与 fetch）。
+// v1.1.0（2026-12-31）：上传状态机 + 失败原因透出（stateOf/onState）+ 单文件重试（retry），
+//   供模块做上传进度/失败原因/重试入口 UI；旧 API 完全兼容。
+// 模块引入：<script src="../../js/fileservice.js?v=1.1.0"></script>（依赖 window.XJ 与 fetch）。
 window.XJFiles = (function () {
   'use strict';
 
@@ -14,6 +16,13 @@ window.XJFiles = (function () {
   var _db = null, _opening = null;
   var objUrls = {};        // id -> objectURL 缓存
   var uploading = false;
+  // 上传状态：id -> { st: 'pending'|'uping'|'up'|'fail', err }（会话级；onState 单回调订阅）
+  var fileStates = {};
+  var stateCb = null;
+  function setState(id, st, err) {
+    fileStates[id] = { st: st, err: err || '' };
+    if (stateCb) { try { stateCb(id, fileStates[id]); } catch (e) { /* 订阅者异常不阻断 */ } }
+  }
 
   function genId() {
     return 'f' + Date.now().toString(36) + Math.floor(Math.random() * 1e8).toString(36);
@@ -77,34 +86,59 @@ window.XJFiles = (function () {
   }
 
   // ---- 上传 ----
+  // v1.1.0：失败不再静默吞掉，返回 { ok, err } 并经 setState 广播状态与原因
   function uploadOne(rec) {
     var base = serverBase();
-    if (!base) return Promise.resolve(false);
+    if (!base) return Promise.resolve({ ok: false, err: '未连接 NAS' });
+    setState(rec.id, 'uping');
     return fetch(base + '/api/file?path=' + encodeURIComponent(rec.relPath), {
       method: 'POST',
       body: rec.blob
     }).then(function (r) {
-      if (!r.ok) throw new Error('http ' + r.status);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (res) {
-      if (!res || !res.ok) throw new Error('bad response');
+      if (!res || !res.ok) throw new Error((res && (res.msg || res.error)) || '服务器拒绝');
       rec.up = 1;
-      return put(rec).then(function () { return true; });
-    }).catch(function () { return false; });
+      setState(rec.id, 'up');
+      return put(rec).then(function () { return { ok: true }; });
+    }).catch(function (e) {
+      var err = (e && e.message) || '网络错误';
+      setState(rec.id, 'fail', err);
+      return { ok: false, err: err };
+    });
   }
   function uploadPending() {
     if (uploading || !serverBase()) return Promise.resolve(0);
     uploading = true;
     return all().then(function (recs) {
       var todo = recs.filter(function (r) { return !r.up && r.blob; });
+      todo.forEach(function (r) { setState(r.id, 'pending'); });
       var ok = 0, chain = Promise.resolve();
       todo.forEach(function (rec) {
         chain = chain.then(function () {
-          return uploadOne(rec).then(function (good) { if (good) ok++; });
+          return uploadOne(rec).then(function (res) { if (res.ok) ok++; });
         });
       });
       return chain.then(function () { uploading = false; return ok; });
     }).catch(function () { uploading = false; return 0; });
+  }
+  // 单文件重试：从 IndexedDB 取回原始 blob 重新上传（模块附件「↻」按钮）
+  function retryOne(id) {
+    return open().then(function (db) {
+      return new Promise(function (resolve) {
+        var t = db.transaction(STORE, 'readonly');
+        var rq = t.objectStore(STORE).get(id);
+        rq.onsuccess = function () {
+          var rec = rq.result;
+          if (!rec) { resolve({ ok: false, err: '本地副本不存在' }); return; }
+          if (rec.up) { resolve({ ok: true }); return; }
+          if (!rec.blob) { resolve({ ok: false, err: '本地文件缺失' }); return; }
+          uploadOne(rec).then(resolve);
+        };
+        rq.onerror = function () { resolve({ ok: false, err: '本地副本读取失败' }); };
+      });
+    }).catch(function () { return { ok: false, err: '本地存储不可用' }; });
   }
 
   // ---- 对外 API ----
@@ -118,6 +152,7 @@ window.XJFiles = (function () {
       var relPath = catPath.replace(/\/+$/, '') + '/' + dayDir() + '/' + id + '.' + extOf(name, mime);
       var rec = { id: id, relPath: relPath, name: name, size: file.size || 0,
         mime: mime, ts: Date.now(), up: 0, blob: file };
+      setState(id, 'pending');
       return put(rec).then(function () {
         api.uploadSoon();
         return api.meta(rec);
@@ -160,6 +195,10 @@ window.XJFiles = (function () {
         return recs.filter(function (r) { return !r.up; }).length;
       });
     },
+    // v1.1.0 状态查询/订阅/重试：stateOf(id) → {st, err} 或 null（本次会话未尝试过）
+    stateOf: function (id) { return fileStates[id] || null; },
+    onState: function (fn) { stateCb = typeof fn === 'function' ? fn : null; },
+    retry: retryOne,
     uploadSoon: function () { setTimeout(function () { api.uploadPending(); }, 800); },
     uploadPending: uploadPending
   };
