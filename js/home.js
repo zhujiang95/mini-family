@@ -938,6 +938,11 @@
   }
 
   function otaCheck() {
+    const bc = $('btn-ota-check');
+    if (bc.disabled) return; // 防重入：检查期间连点会并发请求 GitHub 加速限流
+    if (otaTimer) { otaStatus('更新任务进行中，请等待完成或先取消'); return; }
+    bc.disabled = true;
+    const done = () => { bc.disabled = false; };
     otaStatus('检查中…');
     fetch(apiBase() + '/api/ota/check').then(apiJson).then(j => {
       if (!j || !j.ok) {
@@ -946,23 +951,29 @@
         otaStatus('检查失败：' + ((j && (j.msg || j.err)) || '网络不通') +
           (j && j.code ? '［错误码 ' + j.code + '］' : '') +
           (j && j.stale ? '（已显示最近缓存）' : ''));
+        done();
         return;
       }
       otaInfo = j;
       const cur = '当前 ' + j.local + '，最新 ' + j.remote + (j.mirror ? '（镜像模式）' : '');
-      if (j.update) {
+      if (j.update && j.force) {
+        // 低于 minVer：保持「更新」禁用（点了必失败 unsupported），引导整包升级
+        $('btn-ota-apply').disabled = true;
+        otaStatus('当前版本 ' + j.local + ' 低于更新包最低要求 ' + (j.minVer || '') +
+          '，不支持在线更新，请在飞牛应用中心整包升级。\n' + (j.notes || '').slice(0, 200));
+      } else if (j.update) {
         $('btn-ota-apply').disabled = false;
         const meta = [];
         if (j.asset && j.asset.size) meta.push('大小 ' + fmtBytes(j.asset.size));
         if (j.publishedAt) meta.push('发布 ' + String(j.publishedAt).slice(0, 10));
         otaStatus('有新版本！' + cur + (meta.length ? '（' + meta.join(' · ') + '）' : '') +
-          (j.force ? '【当前版本低于最低要求 ' + (j.minVer || '') + '，建议立即更新】' : '') +
           '\n' + (j.notes || '').slice(0, 200));
       } else {
         $('btn-ota-apply').disabled = true;
         otaStatus('已是最新。' + cur);
       }
-    }).catch(e => otaStatus('检查失败：' + e.message));
+      done();
+    }).catch(e => { done(); otaStatus('检查失败：' + e.message); });
   }
 
   function otaApply() {

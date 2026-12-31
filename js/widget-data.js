@@ -651,7 +651,10 @@
   function pushNow() {
     try {
       if (window.AndroidBridge && window.AndroidBridge.saveWidgetData) {
-        window.AndroidBridge.saveWidgetData(JSON.stringify(buildPayload()));
+        var r = window.AndroidBridge.saveWidgetData(JSON.stringify(buildPayload()));
+        if (r && typeof r === 'string' && r.indexOf('err:') === 0) {
+          console.warn('[XJWD] 组件快照写入失败: ' + r); // 磁盘满/序列化异常：组件停留旧快照
+        }
       }
     } catch (e) { /* 无原生桥或序列化失败时静默 */ }
   }

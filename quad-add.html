@@ -219,6 +219,9 @@
       if (!d && !t && !rep) return null;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) d = '';
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t || '')) t = '';
+      // 只选了时刻没选日期：丢弃时刻（due 空的 point 条目会被组件永远按「今天」展示排序，
+      // 次日仍显示过期时刻，不如视为未设时间）
+      if (!d && t) t = '';
       return { due: d, tmode: t ? 'point' : '', st: t, et: '', rep: rep || '' };
     }
 
@@ -251,7 +254,7 @@
         (Array.isArray(raw) ? raw : []).forEach(function (lst) {
           ((lst && lst.items) || []).forEach(function (it) { if (it && it.id === nid) persisted = true; });
         });
-      } catch (e) { persisted = true; } // 回读异常按成功处理，避免误拦
+      } catch (e) { saveFail('本地存储异常，写入未完成，请重试'); return; } // 解析异常按失败处理（存储可能损坏）
       if (!persisted) { saveFail('写入未完成，请重试'); return; }
       // 幂等队列（文件写入，进程被杀也不丢）：localStorage 万一被远端覆盖，APP 打开回放恢复
       try {

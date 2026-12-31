@@ -1,3 +1,13 @@
+v2.2.0（NAS 端 / 各模块更新）—— 全项目体检批次修复（60+ 项，无破坏性数据迁移）
+· 服务端 server.py 加固：①数据损坏保护——load_state 解析失败时把 data.json 改名 .corrupt-<ts> 留底、置 _DATA_CORRUPT 标志，GET /api/data 返回 corrupt 标记，POST 拒写 503（宁可同步失败不静默覆盖坏数据），POST /api/ota/restore-data 恢复成功自动复位标志，do_migrate 损坏时拒迁移；②CSRF——新增 _same_origin_safe()，POST /api/* 校验 Origin（无 Origin/null 放行兼容 curl 与 APK file://，跨源 403）；③分区名白名单 ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ 防路径/键注入；④OTA 状态读写加 OTA_STATE_LOCK 互斥、ota_cache.json 原子写、ver_tuple 支持预发布后缀排序、镜像兜底扩展到 http_403/429、206 缺 Content-Range 时重下、下载退避可取消、_server_self_update 无 serverSha256 拒热更（防 RCE）、解压后校验 www 结构（index.html+version.txt）、autoInstall 要求清单带 sha256、快照 60s 节流、save_file 临时名唯一化；⑤/pic/ 读取 unquote 编码路径
+· 自动更新入口（home.js）：检查按钮防重入；force 整包场景禁用「立即安装」并提示走飞牛应用中心
+· 备份导入页 import.html：分区名/文件名 HTML 转义（防注入）、勾选项改序号定位、失败原因如实展示、明确提示备份不含图片附件（需另复制 data/pic/）
+· 提醒链路（memo-todo v1.6.4）：①remindBase 过期重复项沿原 due 锚点逐周期推进（guard 800 上限），周任务不再漂移星期几、长周期不再失联；②新增 reminderAlarmsIn(fromTs,toTs) 按自然日枚举发生日：scheduleReminders 滚动下发未来 7 天（APP 多天不打开仍有闹钟）、notifyMissedReminders 回看 24h 补提示；③闹钟 id 含发生时刻 ts（原生 PendingIntent 按 id.hashCode() 区分，同条目多天不再互相覆盖）；④无 due 重复项只在真实当天生成一次（不被逐日迭代排成每天）；⑤窗口从前一日起枚举补齐首日发生日；⑥错过扫描异常保护+已提示记录上限 200
+· 启动脚本 cmd/main：新增 wait_healthy()（启动/回滚后最多 8s 探测 /api/debug，进程存活即放行），替代固定 sleep 1 的误判
+· 模块批次（均 bump 版本，详见各仓库提交）：belonging-mgr v1.6.1（预览崩溃/过滤绕过/配额提示/链接防注入/隐私补加密）、photo-book v2.0.2（预览传参崩溃/2000 张上限/未知时间分组/pointercancel）、time-calendar（写失败回滚/2/29 平年跳过/删除确认/导入确认/视图钳制）、health-center v1.0.1（报告提醒锚定报告日，不再每天滑动重写日历）、family-finance v1.4.2（落盘失败如实返回/人情回滚/镜像 ts）、car-care v1.4.1（导入按 id 并集不清空缺失分区/空周期不回填/充电口径）、contacts v1.1.1（号码判重归一化/vcf GBK 回退/生日合法性）、family-tree v1.6.2（改名镜像/跨族谱清引用/父母配偶联动/暗色可读）、family-recipe v1.5.2（照片前缀校验/esc/保质期）、growth-tracker v1.2.1（范围校验）、travel-plan v1.2.1（日期倒挂/删除确认）、weather-pro v1.2.1（日期标签/经纬度缓存）；主站 quad-add 保存回读校验、widget-data 失败日志
+· 兼容性：无 JSON 结构变更、无数据迁移；分区名白名单兼容全部现有分区名；数据损坏隔离为新增保护路径，正常读写零改动；原生提醒清单字段未变（id 值格式变化由整量替换排程消化，APK 无需升级）；OTA 协议（version.json/SHA256SUMS/资产名）未变
+· 自测：py_compile 通过；16 个改动 js node --check 全过；提醒重锚/多天排程/回看 Node 断言 14 项全过；build-fpk 构建通过
+
 v2.1.39（NAS 端更新）—— 自动更新检查间隔即时生效修复
 · 核心修复（改间隔不生效）：调度线程 _ota_auto_loop 用 _OTA_AUTO_WAKE.wait(间隔) 睡眠，但全代码没有任何 .set() 调用——ota_save_cfg 保存新间隔后无法唤醒睡眠中的线程，改小间隔（如 24h→1h）最长要等旧间隔走完才生效（旧实现最长滞后 24 小时），用户感知"选了小时不生效"。修复：①ota_save_cfg 检测到 checkIntervalH 或 autoCheck 变化时 _OTA_AUTO_WAKE.set() 唤醒调度线程——立即按新配置检查一轮再按新间隔重新计时（等效取消旧任务+重注册，无需重启）；②wait 返回 True（被唤醒）后 clear()，防止 Event 残留 set 态导致 wait 立即返回空转烧 CPU；③唤醒与生效均写 ota_update.log（config: schedule woken / auto-check: schedule woken）便于排查
 · 前端（home.js/index.html）：①间隔下拉选项文案改为「1 小时」～「24 小时」，单位不再游离在 label 尾部（消除单位歧义，label 尾部"小时"文字移除）；②保存回显加请求序号（otaPolicySeq）——连续快速修改时多个 POST 并发返回乱序，旧响应直接丢弃不覆盖新值（修复显示错位）；③保存成功提示改为「已保存并立即生效：…间隔 X 小时…」；④策略区标题注明「改动即时保存并立即生效」

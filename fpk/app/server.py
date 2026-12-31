@@ -177,7 +177,7 @@ def ota_cfg():
     #   autoInstall 'off'|'install'：install=检查到新版本且通过闸门（校验过/磁盘足/锁空闲/
     #     夜间窗口内）后自动走与手动完全相同的 _ota_work 全链路
     #   checkIntervalH 检查间隔小时(1-24)；nightOnly 1=仅 installWindow 窗口内自动安装
-    cfg = {'repo': os.environ.get('XJ_OTA_REPO', 'zhujiang-code/mini-family'),
+    cfg = {'repo': os.environ.get('XJ_OTA_REPO', 'zhujiang95/mini-family'),
            'proxy': os.environ.get('XJ_OTA_PROXY', ''),
            'channel': 'stable',
            'dlTimeout': 60,  # 下载/校验单请求超时（秒）
@@ -217,21 +217,25 @@ def ota_state_file():
     return os.path.join(OTA_DIR, 'ota_state.json')
 
 
+OTA_STATE_LOCK = threading.Lock()  # ota_state 读改写互斥：下载进度线程与自动检查线程并发写曾互相覆盖
+
+
 def ota_state(upd=None):
-    st = {}
-    try:
-        with open(ota_state_file(), encoding='utf-8') as f:
-            st = json.load(f)
-    except Exception:
+    with OTA_STATE_LOCK:
         st = {}
-    if upd:
-        st.update(upd)
-        st['ts'] = int(time.time() * 1000)
-        tmp = ota_state_file() + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(st, f, ensure_ascii=False)
-        os.replace(tmp, ota_state_file())
-    return st
+        try:
+            with open(ota_state_file(), encoding='utf-8') as f:
+                st = json.load(f)
+        except Exception:
+            st = {}
+        if upd:
+            st.update(upd)
+            st['ts'] = int(time.time() * 1000)
+            tmp = ota_state_file() + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(st, f, ensure_ascii=False)
+            os.replace(tmp, ota_state_file())
+        return st
 
 
 def local_web_version():
@@ -243,14 +247,22 @@ def local_web_version():
 
 
 def ver_tuple(v):
-    # 'v1.9.2'/'1.9.2' → (1,9,2)；解析失败 → (0,)
+    # 'v1.9.2'/'1.9.2' → (1,9,2)；解析失败 → (0,);
+    # 带预发布后缀（'2.1.11-rc1'/'-beta2' 等）→ 追加 -1 段，保证低于同名正式版 (2,1,11)
+    s = str(v).strip().lstrip('vV')
+    pre = '-' in s
+    s = s.split('-', 1)[0]
     nums = []
-    for part in str(v).strip().lstrip('vV').split('.'):
+    for part in s.split('.'):
         m = re.match(r'\d+', part)
         if not m:
             break
         nums.append(int(m.group()))
-    return tuple(nums) if nums else (0,)
+    if not nums:
+        return (0,)
+    if pre:
+        nums.append(-1)
+    return tuple(nums)
 
 
 def gh_url(cfg, url):
@@ -324,8 +336,9 @@ def ota_check():
         kind, msg, http = _net_reason(e)
         ota_log('check: api fail code=%s %s' % (kind, msg))
         # GitHub API 不通 → 改走镜像固定地址 releases/latest/download/（免 api.github.com）；
-        # 未配 proxy 时也用内置兜底镜像（国内 NAS 直连 GitHub 大概率不通）
-        if not kind.startswith('http'):
+        # 未配 proxy 时也用内置兜底镜像（国内 NAS 直连 GitHub 大概率不通）；
+        # 403/429 匿名限流同样走镜像兜底（2026-12-31 体检：限流时段夜间自动检查连续失败）
+        if not kind.startswith('http') or kind in ('http_403', 'http_429'):
             mirror_pre = cfg.get('proxy') or DEFAULT_MIRROR
             try:
                 base = 'https://github.com/%s/releases/latest/download/' % cfg['repo']
@@ -384,8 +397,11 @@ def ota_check():
             'publishedAt': rel.get('published_at'),
             'cfg': {'repo': cfg['repo'], 'channel': cfg['channel'], 'proxy': bool(cfg['proxy'])}}
     try:
-        with open(os.path.join(OTA_DIR, 'ota_cache.json'), 'w', encoding='utf-8') as f:
+        # tmp + os.replace 原子写：并发 check 时旧实现直接覆写可能被读到截断 JSON（apply 报 no_info）
+        tmp = os.path.join(OTA_DIR, 'ota_cache.json.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(info, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(OTA_DIR, 'ota_cache.json'))
     except OSError:
         pass
     return info
@@ -464,6 +480,12 @@ def _ota_download(cfg, asset, cancel):
                                         % (attempt, start, done, rtot, total_hint))
                                 done = 0
                                 resume = False
+                        else:
+                            # 206 但缺 Content-Range（代理剥离响应头）：无法核对续传起点，
+                            # 盲目追加会拼出错位文件 → 按全新下载处理（2026-12-31 体检）
+                            ota_log('download: attempt=%d 206 without Content-Range → restart' % attempt)
+                            done = 0
+                            resume = False
                     cl = r.headers.get('Content-Length')
                     if cl:
                         total = (int(cl) + done) if resume else int(cl)
@@ -511,7 +533,9 @@ def _ota_download(cfg, asset, cancel):
                                    % (attempt, retries, _fmt_b(done), msg),
                                    'download_' + kind, http,
                                    {'bytesDone': done, 'retries': retries})
-                time.sleep(min(30, 2 ** attempt))  # 退避后重试，靠 Range 续传
+                # 退避等待改为可被取消的 wait：用户点「取消更新」立即中断而非睡满退避期
+                if cancel.wait(min(30, 2 ** attempt)):
+                    raise OTACancel()
 
     # 多源依次尝试：已配镜像 → 内置镜像 → 直连。内容同一份文件，断点跨源续传；
     # 每个源下完立即就地 sha256 自校验——镜像代理错乱吐坏流时删缓存换源整包重下，
@@ -562,11 +586,15 @@ def _server_self_update(srv_src, info, stage_dir, dst_zip, verify=None):
     except OSError as e:
         return False, '读取包内 server.py 失败：%s' % e
     want = str(info.get('serverSha256') or '').split(':')[-1].lower()
-    if want:
-        got = hashlib.sha256(new_data).hexdigest()
-        if got != want:
-            ota_log('server: sha mismatch want=%s got=%s' % (want[:12], got[:12]))
-            return False, 'server.py SHA256 校验失败，已保留原版'
+    if not want:
+        # 清单缺 sha → 服务端内容完整性无法验证：拒绝热更服务端（RCE 防线，2026-12-31 收紧），
+        # 网页照常更新；自建/镜像清单务必带 serverSha256
+        ota_log('server: manifest has no serverSha256, skip server hot-update (integrity unverifiable)')
+        return False, '清单缺少 serverSha256，服务端热更已跳过（仅更新网页）'
+    got = hashlib.sha256(new_data).hexdigest()
+    if got != want:
+        ota_log('server: sha mismatch want=%s got=%s' % (want[:12], got[:12]))
+        return False, 'server.py SHA256 校验失败，已保留原版'
     try:
         with open(cur, 'rb') as f:
             cur_data = f.read()
@@ -680,6 +708,8 @@ def _ota_work():
             names = z.namelist()
             if not any(n == 'www/' or n.startswith('www/') for n in names):
                 raise OTAError('更新包格式不符：缺少 www/ 目录，当前版本不支持该包', 'bad_format')
+            if OTA_CANCEL.is_set():
+                raise OTACancel()  # CRC 校验耗时，取消请求到达此处也立即生效
             stage = 'extract'
             unzip_bytes = sum(i.file_size for i in z.infolist())
             _ota_check_disk(int(unzip_bytes * 1.3) + 16 * 1024 * 1024, '解压更新包')
@@ -695,9 +725,17 @@ def _ota_work():
         src = os.path.join(stage_dir, 'www')
         if not os.path.isdir(src):
             raise OTAError('更新包解压后没有 www/ 目录', 'bad_format')
+        # 结构完整性：缺 index.html/version.txt 的残包换上去就是白屏（发布脚本半路失败）；
+        # 此时旧 www 尚未挪走，直接失败零风险（2026-12-31 体检补）
+        if not os.path.isfile(os.path.join(src, 'index.html')) \
+                or not os.path.isfile(os.path.join(src, 'version.txt')):
+            raise OTAError('更新包 www 结构不完整（缺 index.html/version.txt），已保留当前版本',
+                           'bad_format')
         stage = 'swap'
         bak = os.path.join(OTA_DIR, 'www_bak')
         ota_state({'stage': 'swap', 'pct': 0, 'msg': '替换 www'})
+        if OTA_CANCEL.is_set():
+            raise OTACancel()  # 旧目录挪走后不可中断，这是最后一个可取消点
         # 换 www 前给数据留底（req：升级兜底还原源 + 安装后自检的分区基线）：
         # data.json → ota/pre_update_data_<当前版本>.json（轮换保留 3 份），只复制不改动
         local_before = local_web_version()
@@ -913,7 +951,10 @@ def _ota_auto_loop():
                                              'notes': (r.get('notes') or '')[:200],
                                              'size': a.get('size'),
                                              'publishedAt': r.get('publishedAt')}})
+                    # 自动安装闸门（2026-12-31 收紧）：清单必须带 sha256（无校验和的包不自动换包，
+                    # 手动更新不受限）；再加夜间窗口/锁空闲判断
                     gate = cfg.get('autoInstall') == 'install' \
+                        and bool(str(a.get('sha256') or '').strip()) \
                         and (not cfg.get('nightOnly') or _in_window(cfg))
                     if gate and OTA_RUN.acquire(blocking=False):
                         OTA_RUN.release()  # 只探测锁占用，真正加锁在 ota_apply_async 内
@@ -944,7 +985,8 @@ def _ota_auto_loop():
 def ota_restore_data():
     # 运维接口（显式 POST，req：数据兜底还原）：从最近一份更新前快照还原 data.json。
     # 还原前先验证快照可解析；当前 data.json 先留底 .pre-restore-<时间>；服务端每次请求
-    # 都重新 load_state()，覆盖后立即生效，无需重启。
+    # 都重新 load_state()，覆盖后立即生效，无需重启。还原成功自动解除损坏隔离标志。
+    global _DATA_CORRUPT
     try:
         snaps = sorted(n for n in os.listdir(OTA_DIR)
                        if n.startswith('pre_update_data_') and n.endswith('.json'))
@@ -965,6 +1007,7 @@ def ota_restore_data():
         shutil.copy2(src, DATA_FILE)
     except OSError as e:
         return {'ok': False, 'err': str(e)}
+    _DATA_CORRUPT = False
     ota_log('restore-data: %s -> data.json (bak %s)' % (src, os.path.basename(bak)))
     return {'ok': True, 'restored': snaps[-1], 'bak': os.path.basename(bak)}
 
@@ -1223,15 +1266,35 @@ def normalize(state):
     return {'app': APP, 'sections': secs}
 
 
+_DATA_CORRUPT = False  # data.json 损坏已隔离标志：置位后拒绝一切写入，防止空数据静默覆盖
+
+
 def load_state():
+    # 损坏保护（2026-12-31 体检）：主文件存在但解析失败/格式非法 → 一次性改名
+    # .corrupt-<时间> 留底并置位 _DATA_CORRUPT，写接口随后拒绝写入（503）。
+    # 堵住「解析失败返回空 state → 下一次设备推送把仅含单分区的空数据原子写回主文件，
+    # 其余全部分区静默消失」的丢数据链。恢复：从 .corrupt-* 或 data/bak/ 快照找回
+    # data.json 后重启服务；或 POST /api/ota/restore-data 用更新前快照覆盖（成功自动复位）。
+    global _DATA_CORRUPT
     try:
         with open(DATA_FILE, 'r', encoding='utf-8') as f:
             state = normalize(json.load(f))
         if state:
             return state
-    except Exception:
-        pass
-    return {'app': APP, 'sections': {}}
+        raise ValueError('data.json 内容为空或格式非法')
+    except FileNotFoundError:
+        return {'app': APP, 'sections': {}}
+    except Exception as e:
+        if os.path.exists(DATA_FILE):
+            bad = DATA_FILE + '.corrupt-' + time.strftime('%Y%m%d-%H%M%S')
+            try:
+                os.replace(DATA_FILE, bad)
+                ota_log('DATA: data.json unreadable (%s), quarantined as %s; writes rejected until restored'
+                        % (str(e)[:120], os.path.basename(bad)))
+            except OSError:
+                ota_log('DATA: data.json unreadable (%s), quarantine rename failed' % str(e)[:120])
+            _DATA_CORRUPT = True
+        return {'app': APP, 'sections': {}}
 
 
 def save_state(state):
@@ -1294,11 +1357,18 @@ def migrate_legacy_baks():
         pass
 
 
+_LAST_SNAP_TS = [0.0]  # 快照节流：60s 内的连续推送不重复留底（防高频同步写放大；滚动 3 份仍兜底）
+
+
 def snapshot_before_import(state):
     """写入分区前快照当前数据 → <DATA_ROOT>/data/bak/data.json.bak-<时间>，保留最近 SNAPSHOT_KEEP 份。
-    任何分区写入（含设备端同步推送）都会先留底，误导入可从这里整包恢复。"""
+    任何分区写入（含设备端同步推送）都会先留底，误导入可从这里整包恢复。
+    60 秒节流：防抖推送高频触发时每次都全量 dump 整个 data.json 写放大明显，
+    同分钟内的后续推送视为同一基线（其内容与首份快照差异极小）。"""
     try:
         if not (state.get('sections') or {}):
+            return None
+        if time.time() - _LAST_SNAP_TS[0] < 60:
             return None
         if not _ensure_dir(DATABAK_DIR):
             return None
@@ -1308,6 +1378,7 @@ def snapshot_before_import(state):
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(state, f, ensure_ascii=False)
         _prune_baks()
+        _LAST_SNAP_TS[0] = time.time()
         return 'data/bak/' + name
     except OSError:
         return None
@@ -1325,8 +1396,11 @@ def fetch_remote_sections(url, expect_app):
 
 def do_migrate():
     migrated, skipped, errors = {}, [], []
+    global _DATA_CORRUPT
     with LOCK:
         state = load_state()
+        if _DATA_CORRUPT:
+            return {'ok': False, 'err': 'data.json 损坏已隔离，迁移暂停；请先恢复数据文件'}
         for host, port, expect_app, prefix in MIGRATE_SOURCES:
             try:
                 remote = fetch_remote_sections('http://%s:%d/api/data' % (host, port), expect_app)
@@ -1489,7 +1563,8 @@ def save_file(rel, data):
     if not full:
         return None
     _ensure_dir(os.path.dirname(full))
-    tmp = full + '.tmp'
+    # tmp 名带 pid+毫秒：同一路径并发上传时固定 .tmp 名会互相踩踏（A replace 走 B 写一半的 tmp）
+    tmp = '%s.%d.%d.tmp' % (full, os.getpid(), int(time.time() * 1000) % 1000000)
     with open(tmp, 'wb') as f:
         f.write(data)
     os.replace(tmp, full)
@@ -1545,6 +1620,16 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write('%s - %s\n' % (self.address_string(), fmt % args))
 
+    def _same_origin_safe(self):
+        # CSRF 防护（2026-12-31 体检）：浏览器跨站 POST 必带 Origin 头，恶意网页驱动的写请求
+        # （清空数据 / 改 OTA 配置后触发自更新）在此被拒。放行：无 Origin（curl/NAS 本机脚本）、
+        # Origin: null（APK file:// WebView）、与 Host 同源（本服务托管的管理页/模块页）。
+        origin = (self.headers.get('Origin') or '').strip()
+        if not origin or origin == 'null':
+            return True
+        host = (self.headers.get('Host') or '').strip()
+        return origin in ('http://' + host, 'https://' + host)
+
     def send_json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
@@ -1575,12 +1660,15 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/api/data':
             with LOCK:
                 state = load_state()
+            if _DATA_CORRUPT:
+                state['corrupt'] = True  # 提示前端：数据文件损坏已隔离（写请求将被拒绝）
             return self.send_json(200, state)
         if path == '/api/file':
             return self.send_error(405)  # 文件上传仅 POST
         if path.startswith('/pic/'):
             # 统一文件服务：按相对路径回文件字节（客户端从 JSON 元数据取 relPath）
-            rel = norm_photo_rel(path[len('/pic/'):])
+            from urllib.parse import unquote
+            rel = norm_photo_rel(unquote(path[len('/pic/'):]))
             if not rel:
                 return self.send_json(400, {'ok': False, 'err': "路径段不可含 '..'"})
             found = resolve_photo_path(file_root(), rel)
@@ -1615,7 +1703,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.1.39', 'req_path': self.path,
+                'version': '2.2.0', 'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -1757,6 +1845,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split('?')[0]
+        if path.startswith('/api/') and not self._same_origin_safe():
+            return self.send_json(403, {'ok': False, 'err': '跨站写请求已拒绝（Origin 校验失败）'})
         if path in ('/api/photos', '/api/photo'):
             return self.send_error(405)  # 照片接口只读：仅 GET，其余方法 405
         if path == '/api/file':
@@ -1808,12 +1898,21 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError('sections must be an object')
             clean = {}
             for name, s in sections.items():
+                # 分区名格式白名单（历史分区 ex_items_v1 无点也合法；防任意键注入垃圾分区）
+                if not re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', str(name)):
+                    raise ValueError('非法分区名: %s' % str(name)[:40])
                 if isinstance(s, dict) and 'data' in s:
                     clean[str(name)] = {'ver': s.get('ver'), 'data': s.get('data')}
             if not clean:
                 raise ValueError('no valid section')
         except Exception as e:
             return self.send_json(400, {'ok': False, 'err': str(e)})
+        if _DATA_CORRUPT:
+            return self.send_json(503, {
+                'ok': False,
+                'err': '数据文件损坏已隔离（见 data.json.corrupt-*），已拒绝写入以防覆盖丢失；'
+                       '请从 .corrupt 文件或 data/bak/ 快照恢复 data.json 后重启服务，'
+                       '或调用 POST /api/ota/restore-data 还原更新前快照'})
         now = int(time.time() * 1000)
         with LOCK:
             state = load_state()
