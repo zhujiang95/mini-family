@@ -56,7 +56,9 @@
     } catch (e) { return fb; }
   }
 
-  // 镜像 + 模块本地合并（同 id 本地优先——模块页内改动最及时）
+  // 镜像 + 模块本地合并：本地键先入（模块页改动最及时），镜像只补本地没有的 id。
+  // 2026-12-31 修复：旧实现镜像先占位、同 id 本地被跳过 = 镜像（服务器旧快照）覆盖本地，
+  //   导致小组件把未完成事项渲染成已完成（勾选/取消被旧镜像打回）。与 home.js 同名函数对齐。
   function mergeSource(localKey, mirrorKey) {
     var map = {};
     var out = [];
@@ -64,9 +66,15 @@
       if (!x || !x.id || map[x.id]) return;
       map[x.id] = 1; out.push(x);
     }
-    (readJSON(mirrorKey, []) || []).forEach(put);
     (readJSON(localKey, []) || []).forEach(put);
+    (readJSON(mirrorKey, []) || []).forEach(put);
     return out;
+  }
+
+  // done 严格归一（与 store.js normItem 同规则，2026-12-31）：仅 true/1/'1'/'true' 视为已完成；
+  //   缺省/null/''/0/'0'/'false'/未知值一律未完成（镜像数据未经 store 归一，读取处兜底）
+  function doneOf(v) {
+    return v === true || v === 1 || v === '1' || v === 'true';
   }
 
   function pad2(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
@@ -257,7 +265,11 @@
     var out = [];
     mergeSource('mt_lists_v1', MIRROR_KEYS['todo.lists']).forEach(function (l) {
       if (!l || !Array.isArray(l.items)) return;
-      l.items.forEach(function (it) { if (it && it.text) out.push(it); });
+      l.items.forEach(function (it) {
+        if (!it || !it.text) return;
+        it.done = doneOf(it.done); // 镜像旧数据 done 可能是字符串/数字，读取处统一归一
+        out.push(it);
+      });
     });
     return out;
   }

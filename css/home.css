@@ -277,6 +277,18 @@ html[data-theme="dark"] .cd-chips button.on { background: #2f8f68; border-color:
 .bk-row { display: flex; gap: 10px; }
 .bk-row .btn { flex: 1; }
 .bk-row + .bk-row { margin-top: 10px; }
+/* 设置 · 自动更新策略（2026-12-31，默认全关） */
+.ota-policy { align-items: center; flex-wrap: wrap; }
+.ota-opt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
+.ota-opt input[type="checkbox"] { width: 17px; height: 17px; }
+.ota-opt select {
+  height: 32px; padding: 0 6px; font-size: 13px; font-family: inherit;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text);
+}
+.ota-win {
+  width: 96px; height: 32px; padding: 0 8px; margin-left: auto; font-size: 13px; font-family: inherit;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text);
+}
 .btn {
   flex: 1; height: 44px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--bg); color: var(--text); font-size: 15px; font-family: inherit; cursor: pointer;

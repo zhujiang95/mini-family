@@ -856,6 +856,77 @@
 
   function otaRunning(run) { $('btn-ota-cancel').hidden = !run; }
 
+  // ---------- 自动更新策略（2026-12-31）：服务端定时检查线程的策略回显与保存 ----------
+  function otaPolicyFill(cfg) {
+    const sel = $('ota-interval');
+    if (!sel || !cfg) return;
+    if (!sel.options.length) {
+      for (let h = 1; h <= 24; h++) {
+        const o = document.createElement('option');
+        o.value = String(h); o.textContent = String(h);
+        sel.appendChild(o);
+      }
+    }
+    $('ota-autock').checked = !!cfg.autoCheck;
+    $('ota-autoinst').checked = cfg.autoInstall === 'install';
+    sel.value = String(cfg.checkIntervalH || 6);
+    $('ota-night').checked = !!cfg.nightOnly;
+    $('ota-window').value = cfg.installWindow || '02:00-05:00';
+  }
+
+  function otaPolicySave() {
+    const st = $('ota-policy-status');
+    const body = {
+      autoCheck: $('ota-autock').checked ? 1 : 0,
+      autoInstall: $('ota-autoinst').checked ? 'install' : 'off',
+      checkIntervalH: +$('ota-interval').value || 6,
+      nightOnly: $('ota-night').checked ? 1 : 0,
+      installWindow: ($('ota-window').value || '').trim()
+    };
+    if (st) st.textContent = '保存中…';
+    fetch(apiBase() + '/api/ota/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' }, // text/plain 免 CORS 预检
+      body: JSON.stringify(body)
+    }).then(apiJson).then(j => {
+      if (j && j.ok) {
+        otaPolicyFill(j.cfg);
+        if (st) st.textContent = '已保存：自动检查' + (j.cfg.autoCheck ? '开' : '关') +
+          ' · 自动安装' + (j.cfg.autoInstall === 'install' ? '开' : '关') +
+          ' · 间隔 ' + j.cfg.checkIntervalH + 'h' +
+          (j.cfg.autoInstall === 'install' && j.cfg.nightOnly ? ' · 夜间 ' + j.cfg.installWindow : '');
+      } else if (st) st.textContent = '保存失败：' + ((j && j.err) || '未知错误');
+    }).catch(e => { if (st) st.textContent = '保存失败：' + e.message; });
+  }
+
+  // 打开设置时读一次 state：策略回显 + 自动检查发现的新版本提示 + 上次更新自检结果。
+  // 手机 APK 无 NAS 接口时静默失败（OTA 仅 NAS 网页端使用）。
+  function otaStateBoot() {
+    fetch(apiBase() + '/api/ota/state').then(apiJson).then(j => {
+      if (!j) return;
+      if (j.cfg) otaPolicyFill(j.cfg);
+      const av = j.available;
+      if (av && av.version) {
+        otaStatus('自动检查发现新版本 v' + av.version +
+          (av.size ? '（' + fmtBytes(av.size) + '）' : '') +
+          '，点「检查更新」查看说明后安装');
+      }
+      const el = $('ota-verify');
+      if (el) {
+        const vf = j.verify;
+        if (vf && vf.ts) {
+          const bad = (vf.items || []).filter(i => !i.ok);
+          el.hidden = false;
+          el.textContent = '上次更新自检（v' + (vf.from || '?') + '→v' + (vf.to || '?') + '）：' +
+            (vf.ok ? '通过' : '异常：' + bad.map(i => i.name + ' ' + i.detail).join('；')) +
+            '　' + new Date(vf.ts * 1000).toLocaleString();
+        } else {
+          el.hidden = true;
+        }
+      }
+    }).catch(() => { /* 无 NAS 接口（APK 内）忽略 */ });
+  }
+
   function otaCheck() {
     otaStatus('检查中…');
     fetch(apiBase() + '/api/ota/check').then(apiJson).then(j => {
@@ -871,7 +942,10 @@
       const cur = '当前 ' + j.local + '，最新 ' + j.remote + (j.mirror ? '（镜像模式）' : '');
       if (j.update) {
         $('btn-ota-apply').disabled = false;
-        otaStatus('有新版本！' + cur +
+        const meta = [];
+        if (j.asset && j.asset.size) meta.push('大小 ' + fmtBytes(j.asset.size));
+        if (j.publishedAt) meta.push('发布 ' + String(j.publishedAt).slice(0, 10));
+        otaStatus('有新版本！' + cur + (meta.length ? '（' + meta.join(' · ') + '）' : '') +
           (j.force ? '【当前版本低于最低要求 ' + (j.minVer || '') + '，建议立即更新】' : '') +
           '\n' + (j.notes || '').slice(0, 200));
       } else {
@@ -948,6 +1022,17 @@
     $('btn-ota-log').addEventListener('click', otaLogView);
     const bd = $('btn-apk-dl');
     if (bd) bd.addEventListener('click', function () { apkEnsure(apkDownload); });
+    // 自动更新策略：任一控件变更即保存（离散控件无连续输入，无需防抖；窗口输入框 change 触发）
+    const pv = $('ota-policy-status');
+    if (pv) {
+      ['ota-autock', 'ota-autoinst', 'ota-interval', 'ota-night'].forEach(id => {
+        const el = $(id);
+        if (el) el.addEventListener('change', otaPolicySave);
+      });
+      const win = $('ota-window');
+      if (win) win.addEventListener('change', otaPolicySave);
+    }
+    otaStateBoot(); // 策略回显 + 新版本提示 + 自检结果
     loadLocalVersion(); // 初始化即显示当前版本
   }
 

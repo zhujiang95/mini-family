@@ -58,6 +58,26 @@ public class MainActivity extends Activity {
     private boolean pageReady = false;     // 首个页面加载完成（wt=refresh 静默刷新的前置条件）
     private String pendingInstall = null;  // 已下载待安装的 APK；授权「安装未知应用」后回来自动续装
 
+    /** 存活实例引用（onCreate 登记/onDestroy 注销）：组件⟳广播同进程直调 evaluateJavascript 用 */
+    private static MainActivity instance = null;
+
+    /**
+     * 组件⟳局部刷新的页面侧数据更新（2026-12-31）：WebView 存活且页面就绪时，
+     * 复用页面既有 XJSync.poll()（远端对账落地 localStorage）+ XJWidget.push()（重建快照，
+     * 经 saveWidgetData → saveData 自动重绘组件）。进程不在/页面未就绪 → 静默跳过，
+     * 数据新鲜度由「打开 APP / 系统 30 分钟定时 / 数据变更推送」既有通道兜底。
+     * 只在 UI 线程注入这两行 JS，不 loadUrl 不 reload，正在输入的内容不受影响。
+     */
+    public static void postJsSync() {
+        MainActivity act = instance;
+        if (act == null || act.webView == null || !act.pageReady) return;
+        act.runOnUiThread(() -> {
+            if (act.webView == null || !act.pageReady) return; // 窗口期销毁兜底
+            act.webView.evaluateJavascript(
+                    "window.XJSync && XJSync.poll();window.XJWidget && XJWidget.push()", null);
+        });
+    }
+
     /** 相册/文件选择请求码（WebChromeClient.onShowFileChooser 的配套 onActivityResult） */
     private static final int FILE_CHOOSER_REQUEST = 1101;
 
@@ -79,6 +99,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        instance = this; // 组件⟳广播直调钩子（postJsSync）
         webView = new WebView(this);
         setContentView(webView);
 
@@ -136,6 +157,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (instance == this) instance = null; // 与 onCreate 登记配对，避免悬挂引用
         unregisterReceiver(themeReceiver); // 与 onCreate 的注册配对，避免 Activity 重建后泄漏
     }
 

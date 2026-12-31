@@ -51,7 +51,9 @@ APPDEST = os.environ.get('TRIM_APPDEST', '/var/apps/mini-family')
 # ⚠️ 实测飞牛注入的 TRIM_APPDEST 是安装根（如 /vol1/@appcenter/mini-family），不带 target 层
 PKGVAR = os.environ.get('TRIM_PKGVAR', '/var/apps/mini-family/var')
 WWWDIR = os.environ.get('TRIM_WWW') or os.path.join(APPDEST, 'www')
-PORT = int(os.environ.get('TRIM_SERVICE_PORT') or (sys.argv[1] if len(sys.argv) > 1 else 8090))
+# argv 里数字参数才是端口（--selfcheck 等标志位跳过，本地试运行不再被端口解析绊倒）
+_port_arg = next((a for a in sys.argv[1:] if a.isdigit()), None)
+PORT = int(os.environ.get('TRIM_SERVICE_PORT') or _port_arg or 8090)
 MAX_BODY = 64 * 1024 * 1024  # 请求体上限 64MB（小家族含照片 dataURL，整包同步体积较大）
 APP = 'mini-family'
 
@@ -170,11 +172,21 @@ def ota_fail(stage, code, msg, extra=None, http=None):
 
 
 def ota_cfg():
+    # 自动更新策略（2026-12-31，req 自动更新）：默认全关 = 升级后行为与旧版完全一致；
+    #   autoCheck 1=定时自动检查（只读 Release 写缓存/提示，不下载）
+    #   autoInstall 'off'|'install'：install=检查到新版本且通过闸门（校验过/磁盘足/锁空闲/
+    #     夜间窗口内）后自动走与手动完全相同的 _ota_work 全链路
+    #   checkIntervalH 检查间隔小时(1-24)；nightOnly 1=仅 installWindow 窗口内自动安装
     cfg = {'repo': os.environ.get('XJ_OTA_REPO', 'zhujiang-code/mini-family'),
            'proxy': os.environ.get('XJ_OTA_PROXY', ''),
            'channel': 'stable',
            'dlTimeout': 60,  # 下载/校验单请求超时（秒）
-           'retries': 3}     # 下载网络错误重试次数（断点续传）
+           'retries': 3,     # 下载网络错误重试次数（断点续传）
+           'autoCheck': 0,
+           'autoInstall': 'off',
+           'checkIntervalH': 6,
+           'nightOnly': 0,
+           'installWindow': '02:00-05:00'}
     try:
         # utf-8-sig：兼容用户用记事本手改后留下的 BOM 头
         with open(os.path.join(OTA_DIR, 'ota_cfg.json'), encoding='utf-8-sig') as f:
@@ -185,6 +197,17 @@ def ota_cfg():
         for k in ('dlTimeout', 'retries'):
             if isinstance(c.get(k), int) and c[k] > 0:
                 cfg[k] = c[k]
+        if isinstance(c.get('autoCheck'), int):
+            cfg['autoCheck'] = 1 if c['autoCheck'] else 0
+        if c.get('autoInstall') in ('off', 'install'):
+            cfg['autoInstall'] = c['autoInstall']
+        if isinstance(c.get('checkIntervalH'), int) and 1 <= c['checkIntervalH'] <= 24:
+            cfg['checkIntervalH'] = c['checkIntervalH']
+        if isinstance(c.get('nightOnly'), int):
+            cfg['nightOnly'] = 1 if c['nightOnly'] else 0
+        win = str(c.get('installWindow') or '')
+        if re.match(r'^\d{1,2}:\d{2}-\d{1,2}:\d{2}$', win):
+            cfg['installWindow'] = win
     except Exception:
         pass
     return cfg
@@ -525,7 +548,7 @@ def _ota_download(cfg, asset, cancel):
                    extra={'retries': retries})
 
 
-def _server_self_update(srv_src, info, stage_dir, dst_zip):
+def _server_self_update(srv_src, info, stage_dir, dst_zip, verify=None):
     """两层 OTA 第二层：用更新包内的 server/server.py 热更服务端自身并原地重启。
     sha256 核对 + 子进程 --selfcheck 试运行（语法编译+模块级代码执行，不绑端口）→
     备份 server.py.bak → 原子替换 → 清理下载缓存/暂存目录 → 写最终 done 状态
@@ -579,10 +602,14 @@ def _server_self_update(srv_src, info, stage_dir, dst_zip):
         os.remove(dst_zip)
     except OSError:
         pass
-    # 重启前写最终完成状态：重启后 /api/ota/state 仍返回 done，前端据此刷新页面
-    ota_state({'stage': 'done', 'pct': 100, 'version': local_web_version(),
-               'serverUpdated': True,
-               'msg': '更新完成（含服务端），服务已自动重启，刷新页面生效'})
+    # 重启前写最终完成状态：重启后 /api/ota/state 仍返回 done，前端据此刷新页面；
+    # pendingVerify → 重启后 _ota_verify_on_boot() 执行一次安装后自检（req：版本/数据验证）
+    done = {'stage': 'done', 'pct': 100, 'version': local_web_version(),
+            'serverUpdated': True,
+            'msg': '更新完成（含服务端），服务已自动重启，刷新页面生效'}
+    if verify:
+        done['pendingVerify'] = verify
+    ota_state(done)
     try:
         sys.stdout.flush()
         sys.stderr.flush()
@@ -671,6 +698,12 @@ def _ota_work():
         stage = 'swap'
         bak = os.path.join(OTA_DIR, 'www_bak')
         ota_state({'stage': 'swap', 'pct': 0, 'msg': '替换 www'})
+        # 换 www 前给数据留底（req：升级兜底还原源 + 安装后自检的分区基线）：
+        # data.json → ota/pre_update_data_<当前版本>.json（轮换保留 3 份），只复制不改动
+        local_before = local_web_version()
+        snap_name = _data_snapshot(local_before)
+        verify = {'from': local_before, 'to': str(info.get('version') or ''),
+                  'snapshot': snap_name or '', 'sections': _data_section_names() or []}
         ota_log('swap: %s -> %s (bak %s)' % (src, WWWDIR, bak))
         if os.path.exists(bak):
             shutil.rmtree(bak)
@@ -691,7 +724,8 @@ def _ota_work():
         server_warn = ''
         if os.path.isfile(srv_src):
             ota_state({'stage': 'server', 'pct': 95, 'msg': '检查服务端更新'})
-            _updated, server_warn = _server_self_update(srv_src, info, stage_dir, dst)
+            _updated, server_warn = _server_self_update(srv_src, info, stage_dir, dst,
+                                                        verify=verify)
             if _updated:
                 return  # 已 execv 自重启，后续代码不会执行（双保险）
         shutil.rmtree(stage_dir, ignore_errors=True)
@@ -702,8 +736,9 @@ def _ota_work():
         ver = local_web_version()
         msg = '更新完成，刷新页面生效' + ('（服务端：%s）' % server_warn if server_warn else '')
         ota_log('apply: done version=%s%s' % (ver, ' server_warn=%s' % server_warn if server_warn else ''))
-        ota_state({'stage': 'done', 'pct': 100, 'msg': msg, 'version': ver,
-                   'serverUpdated': False})
+        st = {'stage': 'done', 'pct': 100, 'msg': msg, 'version': ver,
+              'serverUpdated': False, 'pendingVerify': verify}
+        ota_state(st)
     except OTACancel:
         ota_log('apply: cancelled by user')
         ota_state({'stage': 'cancel', 'pct': 0,
@@ -735,11 +770,187 @@ def ota_save_cfg(payload):
     for k in ('repo', 'proxy', 'channel'):
         if isinstance(payload.get(k), str):
             cfg[k] = payload[k].strip()
+    # 自动更新策略（2026-12-31）：逐一白名单校验，非法值静默落默认（不破坏已有配置）
+    if 'autoCheck' in payload:
+        cfg['autoCheck'] = 1 if payload.get('autoCheck') in (1, True, '1', 'true') else 0
+    if 'autoInstall' in payload:
+        cfg['autoInstall'] = 'install' if payload.get('autoInstall') == 'install' else 'off'
+    try:
+        n = int(payload.get('checkIntervalH'))
+        if 1 <= n <= 24:
+            cfg['checkIntervalH'] = n
+    except (TypeError, ValueError):
+        pass
+    if 'nightOnly' in payload:
+        cfg['nightOnly'] = 1 if payload.get('nightOnly') in (1, True, '1', 'true') else 0
+    win = str(payload.get('installWindow') or '')
+    if re.match(r'^\d{1,2}:\d{2}-\d{1,2}:\d{2}$', win):
+        cfg['installWindow'] = win
     tmp = os.path.join(OTA_DIR, 'ota_cfg.json.tmp')
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(cfg, f, ensure_ascii=False)
     os.replace(tmp, os.path.join(OTA_DIR, 'ota_cfg.json'))
+    ota_log('config: saved autoCheck=%s autoInstall=%s interval=%sh nightOnly=%s win=%s'
+            % (cfg['autoCheck'], cfg['autoInstall'], cfg['checkIntervalH'],
+               cfg['nightOnly'], cfg['installWindow']))
     return {'ok': True, 'cfg': cfg}
+
+
+def _in_window(cfg):
+    # 当前本地时间是否落在 installWindow（'HH:MM-HH:MM'，支持跨零点如 '22:00-05:00'）
+    win = str(cfg.get('installWindow') or '')
+    m = re.match(r'^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$', win)
+    if not m:
+        return True
+    h1, m1, h2, m2 = (int(x) for x in m.groups())
+    cur = time.localtime()
+    t, a, b = cur.tm_hour * 60 + cur.tm_min, h1 * 60 + m1, h2 * 60 + m2
+    if a <= b:
+        return a <= t <= b
+    return t >= a or t <= b  # 跨零点
+
+
+def _data_snapshot(local_ver):
+    # 更新前数据快照（req：升级兜底还原源）：data.json → ota/pre_update_data_<ver>.json，
+    # 轮换保留最近 3 份。只复制不改动业务数据；JSON 结构演进仍由各模块 norm* 幂等兼容，
+    # 快照仅作为「数据异常时还原」的最终兜底（/api/ota/restore-data 显式调用）。
+    try:
+        if not os.path.isfile(DATA_FILE):
+            return None
+        dst = os.path.join(OTA_DIR, 'pre_update_data_%s.json' % (local_ver or 'unknown'))
+        shutil.copy2(DATA_FILE, dst)
+        snaps = sorted(n for n in os.listdir(OTA_DIR)
+                       if n.startswith('pre_update_data_') and n.endswith('.json'))
+        for old in snaps[:-3]:
+            try:
+                os.remove(os.path.join(OTA_DIR, old))
+            except OSError:
+                pass
+        return os.path.basename(dst)
+    except OSError as e:
+        ota_log('snapshot: failed %s' % e)
+        return None
+
+
+def _data_section_names():
+    # data.json 的分区名集合（解析失败返回 None，供自检区分「损坏」与「空」）
+    try:
+        with open(DATA_FILE, encoding='utf-8') as f:
+            d = json.load(f)
+        return sorted((d.get('sections') or {}).keys())
+    except Exception:
+        return None
+
+
+def _ota_verify_on_boot():
+    # 安装后启动自检（req：版本/数据完整性验证）：仅当上一轮更新留下 pendingVerify 时执行一次。
+    # 覆盖：version.txt=目标版本 / data.json 可解析且分区集合与快照记录一致 / pic 目录在位。
+    # 只告警不自动回滚：www 回滚用既有 www_bak（ota_recover_www 兜底），数据还原走
+    # /api/ota/restore-data（显式），避免误判时把好数据回滚坏。
+    st = ota_state()
+    pv = st.get('pendingVerify')
+    if not pv:
+        return
+    ver = local_web_version()
+    secs = _data_section_names()
+    snap_secs = pv.get('sections') or []
+    miss = [s for s in snap_secs if s not in (secs or [])]
+    pic_dir = os.path.join(DATA_ROOT, 'pic')
+    # pic 目录仅在「存过附件」时才存在：新装无附件 → 目录缺失属正常，只作信息展示不判失败
+    items = [{'name': 'version', 'ok': ver == pv.get('to'), 'detail': ver},
+             {'name': 'data', 'ok': secs is not None and not miss,
+              'detail': ('解析失败' if secs is None
+                         else '%d 分区%s' % (len(secs), ('，缺 ' + ','.join(miss)) if miss else ''))},
+             {'name': 'pic', 'ok': os.path.isdir(pic_dir), 'info': True, 'detail': pic_dir}]
+    ok = all(i['ok'] for i in items if not i.get('info'))
+    st2 = dict(st)
+    st2.pop('pendingVerify', None)  # 只执行一次
+    st2['verify'] = {'ok': ok, 'ts': int(time.time()), 'from': pv.get('from'),
+                     'to': pv.get('to'), 'items': items}
+    tmp = ota_state_file() + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(st2, f, ensure_ascii=False)
+        os.replace(tmp, ota_state_file())
+    except OSError:
+        pass
+    ota_log('verify: %s from=%s to=%s %s' % ('ok' if ok else 'FAIL', pv.get('from'),
+                                             pv.get('to'),
+                                             json.dumps(items, ensure_ascii=False)))
+
+
+def _ota_auto_loop():
+    # 定时自动检查/自动安装（req 自动更新）：后台 daemon 线程，启动 2 分钟后首查，
+    # 之后按 checkIntervalH 循环。检查只读 Release（写缓存+提示，不下载）；
+    # autoInstall='install' 且通过闸门（夜间窗口/磁盘充足/锁空闲/无手动任务）时，
+    # 复用与手动更新完全相同的 ota_apply_async 全链路（锁/取消/错误分类/回滚全继承）。
+    # 任何异常只记日志并等下一轮，绝不重试风暴；策略默认全关，未开启时本线程近零开销。
+    time.sleep(120)
+    while True:
+        cfg = ota_cfg()
+        if cfg.get('autoCheck'):
+            try:
+                r = ota_check()
+                if r.get('update'):
+                    a = r.get('asset') or {}
+                    ota_log('auto-check: update %s (size %s)' % (r.get('remote'), a.get('size')))
+                    ota_state({'available': {'version': r.get('remote'),
+                                             'notes': (r.get('notes') or '')[:200],
+                                             'size': a.get('size'),
+                                             'publishedAt': r.get('publishedAt')}})
+                    gate = cfg.get('autoInstall') == 'install' \
+                        and (not cfg.get('nightOnly') or _in_window(cfg))
+                    if gate and OTA_RUN.acquire(blocking=False):
+                        OTA_RUN.release()  # 只探测锁占用，真正加锁在 ota_apply_async 内
+                        # 与手动链路同口径的磁盘预检：解压后约 1.3 倍 + 16MB 余量
+                        try:
+                            _ota_check_disk(int(a.get('size') or 0) * 2 + 16 * 1024 * 1024,
+                                            '自动安装')
+                            ota_log('auto-install: start (window ok)')
+                            ota_apply_async()
+                        except OTAError as e:
+                            ota_log('auto-install: skipped (%s)' % e)
+                    elif cfg.get('autoInstall') == 'install':
+                        ota_log('auto-install: out of window / busy, wait next round')
+                else:
+                    st = ota_state()
+                    if st.get('available'):
+                        ota_state({'available': None})  # 远端已无更新（或已装上），清提示
+            except Exception as e:
+                ota_log('auto-check: fail %s' % str(e)[:120])
+        # Event.wait 可被未来扩展打断；daemon 线程随进程退出
+        _OTA_AUTO_WAKE.wait(max(1, int(cfg.get('checkIntervalH') or 6)) * 3600)
+
+
+_OTA_AUTO_WAKE = threading.Event()
+
+
+def ota_restore_data():
+    # 运维接口（显式 POST，req：数据兜底还原）：从最近一份更新前快照还原 data.json。
+    # 还原前先验证快照可解析；当前 data.json 先留底 .pre-restore-<时间>；服务端每次请求
+    # 都重新 load_state()，覆盖后立即生效，无需重启。
+    try:
+        snaps = sorted(n for n in os.listdir(OTA_DIR)
+                       if n.startswith('pre_update_data_') and n.endswith('.json'))
+    except OSError:
+        snaps = []
+    if not snaps:
+        return {'ok': False, 'err': '没有可用的更新前数据快照'}
+    src = os.path.join(OTA_DIR, snaps[-1])
+    try:
+        with open(src, encoding='utf-8') as f:
+            json.load(f)  # 还原前先验证快照本身可解析，不拿坏快照盖好数据
+    except Exception as e:
+        return {'ok': False, 'err': '快照损坏：%s' % e}
+    bak = DATA_FILE + '.pre-restore-' + time.strftime('%Y%m%d-%H%M%S')
+    try:
+        if os.path.exists(DATA_FILE):
+            shutil.copy2(DATA_FILE, bak)
+        shutil.copy2(src, DATA_FILE)
+    except OSError as e:
+        return {'ok': False, 'err': str(e)}
+    ota_log('restore-data: %s -> data.json (bak %s)' % (src, os.path.basename(bak)))
+    return {'ok': True, 'restored': snaps[-1], 'bak': os.path.basename(bak)}
 
 
 def _ensure_dir(path):
@@ -1439,6 +1650,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/api/ota/state':
             st = ota_state()
             st.setdefault('local', local_web_version())
+            st['cfg'] = ota_cfg()  # 自动更新策略回显（2026-12-31 设置页配置块）
             return self.send_json(200, st)
         if path == '/api/ota/log':
             # 更新日志尾部（客户端「查看日志」展示）；path 供用户在 NAS 文件管理器定位
@@ -1563,6 +1775,9 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return self.send_json(400, {'ok': False, 'err': str(e)})
             return self.send_json(200, ota_save_cfg(payload))
+        if path == '/api/ota/restore-data':
+            # 运维接口（req：数据兜底还原）：显式调用，从最近更新前快照还原 data.json
+            return self.send_json(200, ota_restore_data())
         if path == '/api/migrate':
             return self.send_json(200, do_migrate())
         if path != '/api/data':
@@ -1613,6 +1828,8 @@ if __name__ == '__main__':
     migrate_legacy_baks()  # 旧散落数据快照归位 data/bak/（幂等）
     seed_ota_cfg()
     ota_recover_www()  # 断电兜底：www 缺失时从 www_bak 回滚
+    _ota_verify_on_boot()  # 安装后自检（req：上轮更新留下 pendingVerify 时执行一次）
+    threading.Thread(target=_ota_auto_loop, daemon=True).start()  # 定时检查/自动安装（默认全关）
     _copied, _removed = sync_installers()
     if _copied or _removed:
         print('installers synced: +%s -%s' % (', '.join(_copied) or '-', ', '.join(_removed) or '-'),
