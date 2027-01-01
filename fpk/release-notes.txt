@@ -1,3 +1,12 @@
+v2.6.3（NAS 端 / 手机 APK 更新）—— APK 2.6.3/vc51（family-tree v1.6.3 + belonging-mgr v1.8.0）—— 族谱排行文案修正 + 家当分类删除放开/购买时间 + App 自动静默检测更新恢复
+· 族谱 family-tree v1.6.3（需求一 排行文案）：orderCN 排行昵称第一名固定「老大」（原先误显示「老一」），n===1 单点短路返回，其余（老二…老三十）数字规则不变；排行下拉、成员标签（排行X）、详情弹层全部经 orderCN 渲染单点生效；数据层仍存数值，仅展示文案替换
+· 家当管理 belonging-mgr v1.8.0（需求二·1 分类删除放开）：①catRemove 去掉 sys=1 存储层拦截 + app.js 去掉前端 sys toast 拦截，内置/自定义分类均可删（2027-01-01 需求二取消 v1.7.0 内置禁删限制）；②多端收敛复用既有墓碑机制零新增——内置分类 id 固定 'c-<key>'，catByKey 含墓碑 → ensureSysCats 不复活已删内置分类，unionDelWin 删除态胜出跨端收敛；③删除前置校验沿用：名下有家当数据 → openCatMoveDelete 弹窗「移动到其他分类并删除/取消」，空分类二次确认；④分类管理标题/徽标/删除按钮同步放开（sys 仅保留【内置】展示区分）
+· 家当管理 belonging-mgr v1.8.0（需求二·2 购买时间字段）：①normItem 白名单新增 buy（YYYY-MM-DD 或 ''，非法/缺失归 '' 旧数据零迁移）；②表单（账号密码类隐藏，同数量/批号口径）+ 列表卡片「🛒 购于」标签 + 详情页「购买时间」行（有值才展示）；③导出/导入/多端同步随 normItem 白名单自然透传；④账号表单无该输入，patch 不带键 → itemUpdate 合并保留原值
+· App 自动更新检测恢复（需求三）：①根因——v2.5.0 需求①出厂 DEFAULT_SERVER 改空（本地模式）后，MainActivity.onPageFinished 只在首个页面加载完成读一次 xj_server 并消费 updateChecked 闸门，启动时未配置/未连上数据中心的用户本进程再也不自动检测（v2.5.0 前出厂硬编码地址时每次启动必查）；②修复——MainActivity 新增 @JavascriptInterface appCheckUpdate(base)：base 空（本地模式）不检测，与 onPageFinished 共用 updateChecked 每进程一次幂等去重，调用既有 checkUpdate（静默检测：无新版不弹窗不打扰，有新版弹「发现新版本」沿用版本比对/skip 跳过/what's new 区间统一规则）+ showWhatsnewIfUpdated；③触发——sync.js 抽 online()（poll/push 连接建立跃迁统一走它：置 conn + 广播 xjsynconline + AndroidBridge.appCheckUpdate(XJ.getServer())，NAS 网页端无桥自动跳过）→「App 启动成功、数据中心连接完成后自动执行一次版本检测」；④手动入口不变：设置→版本更新→「检查更新」按钮保留
+· 兼容性：bl_items_v1 仅新增 buy 键（normItem 白名单显式透传，旧端合并会剥离新字段需各端升级；旧备份/旧数据导入兼容归 ''）；bl_cats_v1 零结构变更；JSON 无迁移
+· 自测：改动 JS node --check 全过；orderCN 全区间断言/内置分类删除+ensureSysCats 不复活+墓碑跨端收敛/购买时间增删改查导出/旧数据兼容/sync online 桥触发幂等 Node 断言通过；javac 编译走查通过
+
+
 v2.6.2（NAS 端 / 手机 APK 更新）—— APK 2.6.2/vc50（memo-todo v1.6.7）—— 已触发提醒过期标记与展示优化 + 通知内容修复 + 新建默认准时提醒
 · 备忘待办 memo-todo v1.6.7（过期标记与展示）：①过期判定采用纯时间推导（不新增持久化字段，多端同步零成本、旧数据天然兼容）——提醒锚点（due+st，全天按整天粒度）已过且未完成即过期，手动完成后 done 优先不再判过期，重复项完成时自动生成下一次解除过期；②展示——四象限时间行标红+「已过期」徽标（含当天过点未完成，旧规则只看日期漏掉这种情况）、清单页📅徽标同步标红（已完成条目不再标红）、编辑页时间按钮前缀「⚠已过期」；③三态区分——正常待提醒/已触发未完成（过期）/已完成
 · 备忘待办 memo-todo v1.6.7（通知内容修复）：①闹钟 title 由截断 40 字改为事项全文（≤100），body=清单名·提醒标签；②原生 ReminderReceiver/notifyItem 双层兜底（title 空用 body、body 空用 title、都空退固定文案），旧版残留 reminders.json 旧格式条目（固定标题/空内容）不再产生空白或固定提示通知；③网页端轮询 toast/浏览器 Notification 同享全文标题

@@ -376,6 +376,31 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /**
+     * APP 自动更新检测恢复（2027-01-01 需求三，JS 侧 sync.js online() 调用）：
+     * v2.5.0 出厂默认改本地模式后，onPageFinished 只在首个页面加载完成时读一次
+     * xj_server 并消费 updateChecked——启动时未配置/未连上数据中心的用户，本进程
+     * 再也不会自动检测。现在数据中心连接建立（xjsynconline）时由页面侧调本桥补一次。
+     * 幂等：与 onPageFinished 启动检测共用 updateChecked 闸门，每进程只检测一次，
+     * 谁先到谁执行。静默语义：无新版不弹窗不打扰；有新版弹「发现新版本」（沿用
+     * checkUpdate 的版本比对/skip 跳过/区间更新内容统一规则）；本地模式（base 空）不检测。
+     * @JavascriptInterface 方法运行在 WebView 后台线程：checkUpdate/showWhatsnewIfUpdated
+     * 均自起线程并内部切 UI 线程弹窗，这里只做闸门判断即可安全调用。
+     */
+    @JavascriptInterface
+    public void appCheckUpdate(final String base) {
+        final MainActivity act = instance;
+        if (act == null) return;
+        final String b = base == null ? null : base.trim().replaceAll("/+$", "");
+        if (b == null || b.isEmpty()) return; // 本地模式不检测
+        act.runOnUiThread(() -> {
+            if (updateChecked) return; // 本进程已自动检测过（onPageFinished 或本桥先到）
+            updateChecked = true;
+            act.checkUpdate(b);           // 静默检测：无新版不弹窗，有新版弹提示
+            act.showWhatsnewIfUpdated(b); // 升级安装后一次性弹「本次更新内容」（规则不变）
+        });
+    }
+
     // ===== 版本统一 & What's new 区间弹窗（2027-01-01 v2.6.0）=====
 
     /** 语义化版本比较：剥离 'v' 前缀后逐段数值比较，缺段补 0；带预发布后缀（-rc1 等）

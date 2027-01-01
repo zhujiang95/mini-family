@@ -38,6 +38,20 @@ window.XJSync = {
       .catch(err => ({ ok: false, err: (err && err.message) || '无法连接' }));
   },
 
+  // 连接建立（poll/push 共用）：置状态 + 广播 + APP 端一次性静默版本检测。
+  // v1.6.2（2027-01-01 需求三）：数据中心连接完成后自动执行一次 APK 版本检测——
+  // v2.5.0 出厂改本地模式后，onPageFinished 只读一次 xj_server，启动时未配置/
+  // 未连上的用户本进程再也不检测。桥调用由原生 updateChecked 幂等去重（每进程一次），
+  // 静默语义由原生保证（无新版不弹窗，有新版才弹「发现新版本」）；NAS 网页端无桥自动跳过。
+  online() {
+    this.state.conn = 'on';
+    window.dispatchEvent(new Event('xjsynconline'));
+    try {
+      const b = (XJ.getServer() || '').trim().replace(/\/+$/, '');
+      if (b && window.AndroidBridge && AndroidBridge.appCheckUpdate) AndroidBridge.appCheckUpdate(b);
+    } catch (e) { /* 桥缺失（NAS 网页端）/异常均不影响数据同步主链路 */ }
+  },
+
   register(name, part) {
     this.parts[name] = part;
     this.state.last[name] = 0; // 0 = 尚未见过该分区的远端版本
@@ -100,10 +114,7 @@ window.XJSync = {
         if (remote.app && remote.app !== XJ.APP) return; // 不是小家庭的数据服务
         this.state.on = true;
         this.state.fails = 0;
-        if (this.state.conn !== 'on') {
-          this.state.conn = 'on';
-          window.dispatchEvent(new Event('xjsynconline'));
-        }
+        if (this.state.conn !== 'on') this.online();
         const sections = remote.sections || {};
         let needPush = false;
         let changed = false;
@@ -181,10 +192,7 @@ window.XJSync = {
       if (!res || !res.ok) throw new Error('bad response');
       this.state.on = true;
       this.state.fails = 0;
-      if (this.state.conn !== 'on') {
-        this.state.conn = 'on';
-        window.dispatchEvent(new Event('xjsynconline'));
-      }
+      if (this.state.conn !== 'on') this.online();
       for (const name of names) {
         if (res.seqs && res.seqs[name]) this.state.last[name] = res.seqs[name];
         this.parts[name].setDirty(false);
