@@ -1,7 +1,10 @@
 package com.zhujiang.xiaojiating;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ComponentName;
@@ -9,13 +12,16 @@ import android.content.ContentProviderOperation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.ContactsContract;
 import android.provider.Settings;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -26,6 +32,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -37,6 +44,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 
 /**
@@ -50,13 +58,34 @@ import java.util.HashSet;
  */
 public class MainActivity extends Activity {
 
-    /** 出厂默认数据中心地址（与 js/host.js DEFAULT_SERVER 保持一致） */
-    private static final String DEFAULT_SERVER = "http://192.168.1.83:8090";
+    /** 出厂默认数据中心地址（与 js/host.js DEFAULT_SERVER 保持一致）：
+     *  空 = 本地模式（2027-01-01 需求①）——OTA 版本检查仅在用户配置数据中心后进行 */
+    private static final String DEFAULT_SERVER = "";
 
     private WebView webView;
     private boolean updateChecked = false; // 每次进程启动只检查一次
     private boolean pageReady = false;     // 首个页面加载完成（wt=refresh 静默刷新的前置条件）
     private String pendingInstall = null;  // 已下载待安装的 APK；授权「安装未知应用」后回来自动续装
+
+    /** 存活实例引用（onCreate 登记/onDestroy 注销）：组件⟳广播同进程直调 evaluateJavascript 用 */
+    private static MainActivity instance = null;
+
+    /**
+     * 组件⟳局部刷新的页面侧数据更新（2026-12-31）：WebView 存活且页面就绪时，
+     * 复用页面既有 XJSync.poll()（远端对账落地 localStorage）+ XJWidget.push()（重建快照，
+     * 经 saveWidgetData → saveData 自动重绘组件）。进程不在/页面未就绪 → 静默跳过，
+     * 数据新鲜度由「打开 APP / 系统 30 分钟定时 / 数据变更推送」既有通道兜底。
+     * 只在 UI 线程注入这两行 JS，不 loadUrl 不 reload，正在输入的内容不受影响。
+     */
+    public static void postJsSync() {
+        MainActivity act = instance;
+        if (act == null || act.webView == null || !act.pageReady) return;
+        act.runOnUiThread(() -> {
+            if (act.webView == null || !act.pageReady) return; // 窗口期销毁兜底
+            act.webView.evaluateJavascript(
+                    "window.XJSync && XJSync.poll();window.XJWidget && XJWidget.push()", null);
+        });
+    }
 
     /** 相册/文件选择请求码（WebChromeClient.onShowFileChooser 的配套 onActivityResult） */
     private static final int FILE_CHOOSER_REQUEST = 1101;
@@ -72,15 +101,41 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver themeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) refreshAllWidgets();
+            if (!Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) return;
+            refreshAllWidgets();   // 小组件按新主题重绘（req9.1 既有逻辑）
+            notifyJsSystemTheme(); // WebView 页面同步切主题（2027-01-01 需求④）
         }
     };
+
+    /** 系统深浅色变化 → 通知当前页面重算主题（2027-01-01 暗夜跟随系统修复）。
+     *  Android WebView 内核对 prefers-color-scheme 支持不完整/不实时（旧内核与
+     *  国产 ROM 常见），theme.js 的 matchMedia 监听收不到系统切换——由原生广播桥接：
+     *  页面侧 XJTheme.onSystemTheme() 在 auto 模式下经 AndroidBridge.systemDark()
+     *  拿真实系统状态后重算 data-theme；手动 light/dark 不受影响。 */
+    private void notifyJsSystemTheme() {
+        MainActivity act = instance;
+        if (act == null || act.webView == null || !act.pageReady) return;
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null || !pageReady) return; // 窗口期销毁兜底
+                webView.evaluateJavascript(
+                        "window.XJTheme && XJTheme.onSystemTheme && XJTheme.onSystemTheme()", null);
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        instance = this; // 组件⟳广播直调钩子（postJsSync）
         webView = new WebView(this);
         setContentView(webView);
+
+        // 提醒闹钟重排（2026-12-31）：覆盖安装升级后 AlarmManager 已注册闹钟被系统清空，
+        // 但 files/reminders.json 持久化清单仍在——启动即按清单重排，无需等 JS 页面加载。
+        // BootReceiver 负责开机场景，这里补齐「升级安装 / 进程被杀后重启」场景。
+        ReminderHelper.rescheduleAll(this);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
@@ -96,7 +151,11 @@ public class MainActivity extends Activity {
                 view.evaluateJavascript("window.XJWidget && XJWidget.push()", null);
                 // 读用户配置的 NAS 地址（evaluateJavascript 返回 JSON 字面量，见 resolveServer）
                 view.evaluateJavascript("localStorage.getItem('xj_server')",
-                        v -> checkUpdate(resolveServer(v)));
+                        v -> {
+                            String base = resolveServer(v);
+                            checkUpdate(base);           // 有新版弹提示（区间过滤更新内容）
+                            showWhatsnewIfUpdated(base); // 升级安装后一次性弹「本次更新内容」
+                        });
             }
         });
         // 深链路由：小组件点击带 open/arg extra → 直接打开对应模块页，否则维持主页
@@ -136,7 +195,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (instance == this) instance = null; // 与 onCreate 登记配对，避免悬挂引用
         unregisterReceiver(themeReceiver); // 与 onCreate 的注册配对，避免 Activity 重建后泄漏
+        if (webView != null) webView.destroy(); // 干净销毁：Chromium 冲刷 DOM storage 未落盘批次
+    }
+
+    /** 通知权限申请结果（2026-12-31）：仅记录可排查日志，不重复弹窗；拒绝后由提醒设置页给「去开启」入口 */
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 3003) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            Log.i("Reminder", "通知权限申请结果: " + (ok ? "已授权" : "被拒绝（提醒设置页提供开启入口）"));
+        }
     }
 
     /**
@@ -237,7 +308,8 @@ public class MainActivity extends Activity {
 
     /**
      * 解析 evaluateJavascript 的返回值：
-     * "null" = 从未配置过 → 用出厂默认；"" = 显式清空（本机模式）→ 返回 null 不检查更新。
+     * "null" = 从未配置过 → 用出厂默认（2027-01-01 起出厂默认为空 = 本地模式不检查更新）；
+     * "" = 显式清空（本地模式）→ 返回 null 不检查更新。
      */
     private String resolveServer(String raw) {
         if (raw == null) return DEFAULT_SERVER;
@@ -272,26 +344,149 @@ public class MainActivity extends Activity {
                             .setNegativeButton("下次再说", (d, w) ->
                                     getSharedPreferences("ota", MODE_PRIVATE)
                                             .edit().putInt("skip", code).apply());
-                    if (whatsnew.isEmpty()) {
-                        b.setMessage("当前版本 v" + cur + "，更新包将从家庭 NAS 直接下载。\n现在更新吗？");
+                    // 区间过滤（2027-01-01 v2.6.0）：whatsnewList 按版本分段，只展示
+                    // (cur → target] 区间内的更新内容（跨多版本按序全部展示）；
+                    // 旧清单无 whatsnewList 时回退 legacy whatsnew 全文
+                    ArrayList<String[]> items = whatsnewInterval(parseWhatsnewList(j), cur, name);
+                    String body;
+                    if (!items.isEmpty()) {
+                        StringBuilder sb = new StringBuilder("当前 v").append(cur)
+                                .append(" → 新版 v").append(name).append("\n\n");
+                        for (String[] it : items) sb.append("v").append(it[0]).append("\n").append(it[1]).append("\n\n");
+                        body = sb.toString().trim();
+                    } else if (whatsnew.isEmpty()) {
+                        body = "当前版本 v" + cur + "，更新包将从家庭 NAS 直接下载。\n现在更新吗？";
                     } else {
-                        // 展示版本差异更新内容（fpk/whatsnew.txt 随 version.json 发布）
-                        int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
-                        TextView tv = new TextView(MainActivity.this);
-                        tv.setText("当前 v" + cur + " → 新版 v" + name + "\n\n" + whatsnew);
-                        tv.setTextSize(14);
-                        tv.setLineSpacing(0, 1.25f);
-                        tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
-                        ScrollView sv = new ScrollView(MainActivity.this);
-                        sv.addView(tv);
-                        b.setView(sv);
+                        body = "当前 v" + cur + " → 新版 v" + name + "\n\n" + whatsnew;
                     }
+                    int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
+                    TextView tv = new TextView(MainActivity.this);
+                    tv.setText(body);
+                    tv.setTextSize(14);
+                    tv.setLineSpacing(0, 1.25f);
+                    tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
+                    ScrollView sv = new ScrollView(MainActivity.this);
+                    sv.addView(tv);
+                    b.setView(sv);
                     b.show();
                 });
             } catch (Exception e) {
                 // 静默：无网络 / NAS 未就绪 / 无新版，不打扰正常使用
             }
         }).start();
+    }
+
+    // ===== 版本统一 & What's new 区间弹窗（2027-01-01 v2.6.0）=====
+
+    /** 语义化版本比较：剥离 'v' 前缀后逐段数值比较，缺段补 0；带预发布后缀（-rc1 等）
+     *  视为低于对应正式版（与 server.py ver_tuple 同规则）；任一段非纯数字时整体回退
+     *  字符串比较。返回 -1/0/1 */
+    private static int verCmp(String a, String b) {
+        String sa = a == null ? "" : a.trim().replaceAll("^[vV]", "");
+        String sb = b == null ? "" : b.trim().replaceAll("^[vV]", "");
+        int da = sa.indexOf('-'), db = sb.indexOf('-');
+        int prea = da >= 0 ? -1 : 0, preb = db >= 0 ? -1 : 0; // 预发布低于正式
+        String[] xa = (da >= 0 ? sa.substring(0, da) : sa).split("\\.");
+        String[] xb = (db >= 0 ? sb.substring(0, db) : sb).split("\\.");
+        try {
+            int n = Math.max(xa.length, xb.length);
+            for (int i = 0; i < n; i++) {
+                int x = i < xa.length ? Integer.parseInt(xa[i].trim()) : 0;
+                int y = i < xb.length ? Integer.parseInt(xb[i].trim()) : 0;
+                if (x != y) return x < y ? -1 : 1;
+            }
+            if (prea != preb) return prea < preb ? -1 : 1;
+            return 0;
+        } catch (NumberFormatException e) {
+            int c = sa.compareTo(sb);
+            return c < 0 ? -1 : c > 0 ? 1 : 0;
+        }
+    }
+
+    /** version.json.whatsnewList → [{v,t}] 列表（v=版本号, t=该版更新说明）；缺字段返回空表 */
+    private static ArrayList<String[]> parseWhatsnewList(JSONObject j) {
+        ArrayList<String[]> out = new ArrayList<>();
+        JSONArray arr = j.optJSONArray("whatsnewList");
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject it = arr.optJSONObject(i);
+            if (it == null) continue;
+            String v = it.optString("v", "").trim();
+            String t = it.optString("t", "").trim();
+            if (!v.isEmpty()) out.add(new String[]{v, t});
+        }
+        return out;
+    }
+
+    /** 区间过滤：返回 (from, to] 区间内更新内容的升序列表；
+     *  from 为空视为全新安装 → 只取当前版本（to）说明 */
+    private static ArrayList<String[]> whatsnewInterval(ArrayList<String[]> list, String from, String to) {
+        ArrayList<String[]> picked = new ArrayList<>();
+        if (from == null || from.trim().isEmpty()) {
+            for (String[] it : list) {
+                if (verCmp(it[0], to) == 0) { picked.add(it); break; }
+            }
+            return picked;
+        }
+        for (String[] it : list) {
+            if (verCmp(it[0], from) > 0 && verCmp(it[0], to) <= 0) picked.add(it);
+        }
+        Collections.sort(picked, (x, y) -> verCmp(x[0], y[0]));
+        return picked;
+    }
+
+    /** 更新/安装完成后首次打开弹「本次更新内容」（v2.6.0）：展示区间 (上次版本 → 当前版本]
+     *  内容（数据 NAS /version.json.whatsnewList；NAS 离线静默，下次启动再试；
+     *  shownFor 标记本版已展示）。全新安装（无上次版本记录）只展示当前版本说明。 */
+    private void showWhatsnewIfUpdated(final String base) {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            final SharedPreferences sp = getSharedPreferences("ota", MODE_PRIVATE);
+            final int curCode = pi.versionCode;
+            final String curName = pi.versionName;
+            final String prevName = sp.getString("lastVerName", "");
+            sp.edit().putInt("lastVerCode", curCode).putString("lastVerName", curName).apply();
+            if (curCode == sp.getInt("shownFor", 0)) return; // 该版本已展示过
+            if (base == null || base.isEmpty()) return;
+            final boolean fresh = prevName.isEmpty();
+            new Thread(() -> {
+                try {
+                    JSONObject j = new JSONObject(httpGet(base + "/version.json"));
+                    ArrayList<String[]> items = whatsnewInterval(parseWhatsnewList(j),
+                            fresh ? "" : prevName, curName);
+                    if (items.isEmpty()) {
+                        // 清单无匹配段落（NAS 清单过旧）：不弹，本版不再重试
+                        sp.edit().putInt("shownFor", curCode).apply();
+                        return;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    for (String[] it : items) sb.append("v").append(it[0]).append("\n").append(it[1]).append("\n\n");
+                    final String body = sb.toString().trim();
+                    final String title = fresh ? "小家庭 v" + curName + " 更新说明"
+                            : "本次更新内容（v" + prevName + " → v" + curName + "）";
+                    runOnUiThread(() -> {
+                        try {
+                            AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle(title).setPositiveButton("知道了", null);
+                            int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
+                            TextView tv = new TextView(MainActivity.this);
+                            tv.setText(body);
+                            tv.setTextSize(14);
+                            tv.setLineSpacing(0, 1.25f);
+                            tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
+                            ScrollView sv = new ScrollView(MainActivity.this);
+                            sv.addView(tv);
+                            b.setView(sv).show();
+                        } catch (Exception e) {
+                            // 弹窗失败不影响主流程；shownFor 仍写入避免重复尝试
+                        }
+                        sp.edit().putInt("shownFor", curCode).apply();
+                    });
+                } catch (Exception e) {
+                    // NAS 不可达：静默，下次启动再试（shownFor 未写）
+                }
+            }).start();
+        } catch (Exception e) { /* ignore */ }
     }
 
     /** 下载 APK 到外部私有目录 apk/update.apk，期间用进度弹窗展示百分比 */
@@ -556,10 +751,136 @@ public class MainActivity extends Activity {
         public String notifPermission() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
                     android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3003);
+                // requestPermissions 必须在主线程调用（JS 桥跑在 JavaBridge 线程，旧版直调不可靠）
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 3003);
+                    }
+                });
                 return "requested";
             }
             return "ok";
+        }
+
+        /** 提醒环境快照（2026-12-31）：JSON {notif:'granted'|'denied', exact:bool,
+         *  battery:bool（电池优化白名单）, channel:'on'|'off'|'na'（通知渠道开关）}，
+         *  JS 侧落 localStorage 供提醒设置页展示提示与「去设置」入口。
+         *  国产 ROM 电池优化拦截 AlarmManager 是「权限已开但收不到提醒」的最常见根因，
+         *  渠道被用户单独关闭是次常见根因（POST_NOTIFICATIONS granted 但渠道 off 静默）。 */
+        @JavascriptInterface
+        public String reminderEnv() {
+            boolean notif = true;
+            if (Build.VERSION.SDK_INT >= 33) {
+                notif = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+            }
+            boolean exact = true;
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (Build.VERSION.SDK_INT >= 31 && am != null) exact = am.canScheduleExactAlarms();
+            boolean battery = true;
+            if (Build.VERSION.SDK_INT >= 23) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            }
+            String channel = "na";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    NotificationChannel ch = nm.getNotificationChannel(ReminderHelper.CHANNEL);
+                    channel = ch == null ? "na"
+                            : (ch.getImportance() == NotificationManager.IMPORTANCE_NONE ? "off" : "on");
+                }
+            }
+            JSONObject o = new JSONObject();
+            try {
+                o.put("notif", notif ? "granted" : "denied");
+                o.put("exact", exact);
+                o.put("battery", battery);
+                o.put("channel", channel);
+            } catch (Exception ignored) {
+            }
+            Log.i("Reminder", "提醒环境: notif=" + o.optString("notif") + " exact=" + exact
+                    + " battery=" + battery + " channel=" + channel);
+            return o.toString();
+        }
+
+        /** 打开电池优化白名单（2026-12-31 提醒修复）：优先弹系统确认框一键加白
+         *  （REQUEST_IGNORE_BATTERY_OPTIMIZATIONS，用户点引导才弹，不主动打扰），
+         *  ROM 不支持时回退电池优化列表页让用户手动找。 */
+        @JavascriptInterface
+        public void openBatterySettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            startActivity(new Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + getPackageName())));
+                            return;
+                        }
+                    } catch (Exception e) {
+                        Log.w("Reminder", "请求电池优化白名单失败，回退设置列表页", e);
+                    }
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception e) {
+                        Log.w("Reminder", "打开电池优化设置失败", e);
+                    }
+                }
+            });
+        }
+
+        /** JS 调用（memo-todo 我的页）：读取最近提醒调度日志（JSON 数组，时间正序；环形 ≤200 条） */
+        @JavascriptInterface
+        public String reminderLog() {
+            return ReminderHelper.readLog(MainActivity.this);
+        }
+
+        /** 系统当前是否深色模式（2027-01-01 暗夜跟随系统修复）：读 uiMode NIGHT_MASK，
+         *  不依赖 WebView 内核的 prefers-color-scheme（部分内核不实时更新导致跟随失效）。
+         *  theme.js 在 auto 模式下经此拿真实系统状态计算 data-theme。 */
+        @JavascriptInterface
+        public boolean systemDark() {
+            int mask = getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return mask == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+
+        /** 打开系统通知设置页（通知权限被拒后，提醒设置页引导入口；不主动反复弹窗） */
+        @JavascriptInterface
+        public void openNotifSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                        startActivity(i);
+                    } catch (Exception e) {
+                        Log.w("Reminder", "打开通知设置失败", e);
+                    }
+                }
+            });
+        }
+
+        /** 打开「闹钟和提醒」精确闹钟授权页（Android 12+ 未授权时到点可能延迟数分钟） */
+        @JavascriptInterface
+        public void openExactAlarmSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                    Uri.parse("package:" + getPackageName())));
+                        }
+                    } catch (Exception e) {
+                        Log.w("Reminder", "打开精确闹钟设置失败", e);
+                    }
+                }
+            });
         }
     }
 }

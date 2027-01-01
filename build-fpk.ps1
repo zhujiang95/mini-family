@@ -60,6 +60,15 @@ $FpkVer = @((Get-Content (Join-Path $FpkDir 'manifest') | Where-Object { $_ -mat
 [System.IO.File]::WriteAllText((Join-Path $Www 'version.txt'), ($FpkVer + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "www version stamped: $FpkVer"
 
+# 主页版本徽标兜底值漂移警告（v2.6.0 版本统一）：host.js XJ.VERSION 仅作 APK 内
+# 读不到 version.txt 时的兜底展示，若与 manifest 漂移应随手同步
+$HostJsRaw = Get-Content (Join-Path $Root 'js\host.js') -Raw -Encoding UTF8
+if ($HostJsRaw -match "VERSION:\s*'([^']+)'") {
+  if ($Matches[1] -ne $FpkVer) {
+    Write-Host "WARN: js/host.js XJ.VERSION=$($Matches[1]) 与 manifest version=$FpkVer 不一致（主页徽标兜底值漂移，建议同步）" -ForegroundColor Yellow
+  }
+}
+
 # 1.5 Embed OTA package: copy the dist APK matching the manifest version into www/apk and
 # write www/version.json so installed phones can detect/download updates from this NAS.
 # Run android\build-apk.ps1 BEFORE this script, otherwise the OTA package is skipped.
@@ -78,10 +87,29 @@ if ($ApkVerName -and $ApkVerCode) {
     $Obj = @{ versionCode = [int]$ApkVerCode; versionName = $ApkVerName; apkUrl = 'apk/' + $ApkName }
     $WhatsnewPath = Join-Path $Root 'fpk\whatsnew.txt'
     if (Test-Path $WhatsnewPath) {
-      $Whatsnew = ((Get-Content $WhatsnewPath -Raw -Encoding UTF8) -replace "`r`n", "`n").Trim()
-      if ($Whatsnew) { $Obj.whatsnew = $Whatsnew }
+      $WnText = ((Get-Content $WhatsnewPath -Raw -Encoding UTF8) -replace "`r`n", "`n").Trim()
+      if ($WnText) {
+        # whatsnew.txt 按 fpk 版本分段（vX.Y.Z 标题 + · 条目）解析进 version.json：
+        #   whatsnewList = 全部版本段落 [{v,t}]（APK/网页 What's new 弹窗按升级区间过滤展示）
+        #   whatsnew     = 当前 fpk 版本段落（legacy 字段：旧 APK 弹窗只看当前版说明，向后兼容；
+        #                  旧实现是整文件原文，弹窗一次性滚出全部历史——v2.6.0 修复）
+        $WnSections = New-Object System.Collections.ArrayList
+        $WnCur = $null
+        foreach ($line in ($WnText -split "`n")) {
+          if ($line -match '^v(\d+(?:\.\d+)+)') {
+            $WnCur = @{ v = $Matches[1]; t = (New-Object System.Collections.ArrayList) }
+            [void]$WnSections.Add($WnCur)
+          } elseif ($null -ne $WnCur -and $line.Trim()) {
+            [void]$WnCur.t.Add($line.TrimEnd())
+          }
+        }
+        $WnList = @($WnSections | ForEach-Object { @{ v = $_.v; t = (($_.t -join "`n")).Trim() } })
+        if ($WnList.Count -gt 0) { $Obj.whatsnewList = $WnList }
+        $WnCurSec = @($WnSections | Where-Object { $_.v -eq $FpkVer } | Select-Object -First 1)
+        if ($WnCurSec) { $Obj.whatsnew = (($WnCurSec.t -join "`n")).Trim() } else { $Obj.whatsnew = $WnText }
+      }
     }
-    $Json = $Obj | ConvertTo-Json -Compress
+    $Json = $Obj | ConvertTo-Json -Compress -Depth 4
     [System.IO.File]::WriteAllText((Join-Path $Www 'version.json'), $Json, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "OTA package embedded: $ApkName (versionCode $ApkVerCode)"
   } else {

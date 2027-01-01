@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <title>小家庭</title>
-  <link rel="stylesheet" href="css/home.css?v=20261230d">
+  <link rel="stylesheet" href="css/home.css?v=20261231a">
   <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/theme-dark.css?v=1.0.1">
 </head>
@@ -99,7 +99,7 @@
     </div>
     <label class="field">
       <span class="field-label">NAS 数据中心地址</span>
-      <input id="inp-server" type="text" placeholder="留空=本机模式（走当前域名，远程域名访问时留空）；或填 http://IP:端口">
+      <input id="inp-server" type="text" placeholder="留空=本地模式（不连接远端，读本机数据）；填飞牛地址如 192.168.1.83:8090 连远端">
     </label>
     <div class="sheet-actions">
       <button id="btn-test" class="btn">测试连接</button>
@@ -135,6 +135,44 @@
       <button id="btn-ota-cancel" class="btn" hidden>取消更新</button>
     </div>
     <div id="ota-status" class="test-result"></div>
+    <div id="ota-verify" class="test-result" hidden></div>
+    <div id="ota-checkmeta" class="test-result"></div>
+    <div class="bk-divider">自动更新策略（默认全关，改动即时保存并立即生效）</div>
+    <div class="bk-row ota-policy">
+      <label class="ota-opt"><input type="checkbox" id="ota-autock">定时自动检查</label>
+      <label class="ota-opt"><input type="checkbox" id="ota-autoinst">自动下载安装</label>
+    </div>
+    <div class="bk-row ota-policy">
+      <label class="ota-opt">检查间隔
+        <select id="ota-interval" aria-label="检查间隔"></select>
+      </label>
+      <label class="ota-opt"><input type="checkbox" id="ota-night">仅夜间窗口</label>
+      <input id="ota-window" class="ota-win" value="02:00-05:00" aria-label="安装时间窗口 HH:MM-HH:MM">
+    </div>
+    <div id="ota-policy-status" class="test-result"></div>
+    <div class="bk-divider">远程更新授权码（在本 NAS 页面查看；填到手机 APP 可远程触发更新）</div>
+    <div id="ota-token-viewrow" hidden>
+      <div class="test-result" style="word-break:break-all;user-select:all" id="ota-token-view"></div>
+      <div class="bk-row">
+        <button id="btn-ota-token-copy" class="btn">复制授权码</button>
+        <button id="btn-ota-token-reset" class="btn">重新生成</button>
+      </div>
+    </div>
+    <div id="ota-token-inrow" hidden>
+      <div class="bk-row">
+        <input id="ota-token-in" class="ota-win" style="flex:1" placeholder="粘贴 NAS 设置页显示的远程授权码" aria-label="远程更新授权码">
+      </div>
+      <div id="ota-remote-row" class="bk-row">
+        <button id="btn-ota-rcheck" class="btn">远程检查</button>
+        <button id="btn-ota-rdl" class="btn">远程下载</button>
+        <button id="btn-ota-rinst" class="btn">远程安装</button>
+      </div>
+      <div id="ota-confirm" class="test-result" hidden>
+        确认开始安装？飞牛端服务将短暂重启。
+        <button id="btn-ota-cy" class="btn">确认安装</button>
+        <button id="btn-ota-cn" class="btn">取消</button>
+      </div>
+    </div>
     <div class="bk-divider">手机 APK 安装包（手动下载）</div>
     <div class="bk-row">
       <button id="btn-apk-dl" class="btn">下载 APK</button>
@@ -195,13 +233,21 @@
     <div class="sheet-actions"><button id="alm-close" class="btn">关闭</button></div>
   </div>
 
+  <!-- What's new 区间弹层（OTA 更新完成后一次性展示本次升级区间内的更新内容） -->
+  <div id="wn-mask" class="hidden"></div>
+  <div id="wn-sheet" class="hidden">
+    <div class="sheet-title" id="wn-title"></div>
+    <pre id="wn-body"></pre>
+    <div class="sheet-actions"><button id="wn-close" class="btn">知道了</button></div>
+  </div>
+
   <script src="js/lib/lunar.js?v=1.3.0"></script>
   <script src="js/lib/almanac-dict.js?v=1.6.0"></script>
   <script src="js/host.js?v=2.1.0"></script>
-  <script src="js/sync.js?v=1.6.0"></script>
+  <script src="js/sync.js?v=1.6.1"></script>
   <script src="js/roles.js?v=1.0.0"></script>
   <script src="js/weather.js?v=1.3.0"></script>
-  <script src="js/widget-data.js?v=20261230a"></script>
-  <script src="js/home.js?v=20261230e"></script>
+  <script src="js/widget-data.js?v=20270101"></script>
+  <script src="js/home.js?v=20261231c"></script>
 </body>
 </html>

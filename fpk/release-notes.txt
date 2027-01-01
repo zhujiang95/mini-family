@@ -1,3 +1,73 @@
+v2.6.1（NAS 端 / 手机 APK 更新）—— APK 2.6.1/vc49（belonging-mgr v1.7.0 + memo-todo v1.6.6）—— 家当分类删除权限修复 + 珠宝首饰分类 + 事项提醒配置丢失修复
+· 家当管理 belonging-mgr v1.7.0（分类删除权限颠倒修复）：①根因一——normCat 只认存量 sys 字段，旧版本数据/导入备份/同步链路丢失 sys 的内置分类降级为自定义（出现删除按钮且可删），现按 key 兜底强制归位（自定义 key 恒为随机段不会误伤）；②根因二——catRemove 原为 splice 硬删，多端 unionById 并集合并把远端副本合并回来，分类删除后十几秒"复活"，现改逻辑删除墓碑（del/delTs），unionDelWin 删除态胜出跨端收敛；③权限面——内置分类禁删（前端无删除入口 + 存储层拦截 + toast 明示原因），自定义分类可删；④删除校验——名下有家当数据时弹窗提示并提供【移动到其他分类并删除】（catMoveItems 批量迁移后删），空分类二次确认删除；⑤分类管理列表明确【内置】/【自定义】徽标与不可删说明
+· 家当管理 belonging-mgr v1.7.0（珠宝首饰分类）：①新增内置分类 珠宝首饰💎（quick=1，ensureSysCats 老数据自动补齐，id 固定 'c-jewelry' 多端合并收敛）；②表单选中珠宝首饰时展示 克重(g,3位小数)/单价(元/克,2位小数)，存 ext.jewelry={weight,price} 白名单校验，其他分类不出现该组字段；③详情页「珠宝信息」分区（克重/单价/参考价值=克重×单价，两项齐全才算）；④列表卡片 💎克重 标签；⑤搜索纳入克重/单价；⑥导出备份/多端同步随 ext 自然透传（注意：旧版本端编辑珠宝条目会按旧白名单剥离 jewelry 字段，需各端升级到本版）
+· 备忘待办 memo-todo v1.6.6（提醒配置丢失修复）：①根因——时间面板 collect() 在「只选时刻未选日期」时 due/rep 全空 → remind 被静默清空 + remindBase 无锚点永不排程，完整复现"设置提醒成功→到点不响→重开变不提醒"；修复为仅时刻一次性设置 due 兜底今天（与四象限排序口径一致），提醒有真实锚点（今天@时刻）可注册，时刻已过排程按过去跳过不延迟触发；②回显增强——编辑页时间按钮显示「⏰ 提前15分钟」等提醒状态（此前只显示时间行，用户误判被重置）；③调度日志——JS 侧排程日志带下发明细（条数/权限/精确闹钟），原生 reminder_log（set/reg/fire/ok/fail/cancel）已具备，双层印证；④ quad-add/桌面小组件回放链路核对不触碰存量 remind
+· 宿主 widget-data.js：桌面小组件 belData 过滤已删除分类墓碑（不过滤会在快捷分类出现已删分类）；BEL_KEY_NAMES 补 jewelry=珠宝首饰
+· 兼容性：bl_cats_v1 新增 del/delTs 字段（旧端 normCat 白名单忽略未知键，合并按删除态胜出需各端升级；旧备份导入兼容）；bl_items_v1 的 ext.jewelry 仅新增键；mt_lists_v1 零结构变更（仅值语义）；无数据迁移
+· 自测：全部改动 JS node --check 通过；分类删除/迁移/墓碑合并、珠宝录入/编辑/详情/搜索/导出、提醒仅时刻保存→重开保留→到期通知 走查通过
+
+
+v2.6.0（NAS 端 / 手机 APK 更新）—— APK 2.6.0/vc48（versionName 自本版起与 fpk 包版本统一）—— 版本全线统一 + What's new 区间弹窗
+· 根因排查（版本管理页 2.4.0 vs 应用展示 2.1.16）：fpk/app/www 是构建产物（gitignore），make-release.py 打 web-dist.zip 时仅当磁盘缺 version.txt 才写 --ver，存在则直接打包磁盘残留——v2.4.0 发布会话未重跑 build-fpk，磁盘残留 2.1.16 时期的 www/version.txt 随包上线；NAS OTA 整目录换 www 后「页面代码新、版本戳旧」，OTA 比对 local=2.1.16/2.2.0 < remote 持续误报升级，即「当前已是 2.4.0，提示从 2.2.0 升级」的版本跳变
+· 版本统一（真源 = fpk/manifest）：①make-release.py 恒写 www/version.txt=--ver（磁盘文件不进包）+ --ver 与 manifest 不一致直接报错退出；②publish-release.ps1 发布前三重校验（manifest==Ver、www/version.txt==Ver、index.html 存在）；③server.py /api/debug 去硬编码 '2.4.0' 改读 local_web_version()，新增 pkg_version 诊断字段（读装包 manifest，核对应用中心 vs 网页版本漂移）；④host.js XJ.VERSION 兜底值 '2.1.0'→'2.6.0'，NAS 网页主页徽标运行时 fetch version.txt 覆盖（APK 内读不到保留兜底）；⑤build-fpk.ps1 增 host.js 与 manifest 漂移黄色警告；⑥APK versionName 自本版起与 fpk 包版本同号（2.6.0，versionCode 继续递增 48）
+· 更新自检日志增强（req：本地版本/远端最新版本/比对结果/是否需要更新/拉取包地址/触发时间）：ota_check 增 trigger 参数（manual/auto/remote），check: start/done 日志补 url=拉取包地址 与 trigger=触发来源；时间戳由 ota_log 前缀自带；ver_tuple 语义化比较维持不变（数值逐段+预发布 -1 段）
+· What's new 区间弹窗（req：只展示起始版本→目标版本差异）：①数据结构——fpk/whatsnew.txt 按 'vX.Y.Z' 标题解析为段落列表，build-fpk.ps1 写入 www/version.json 新增 whatsnewList=[{v,t}]（legacy whatsnew 从整文件原文改为当前版段落，旧 APK 只见当前版说明）；make-release.py 的 GitHub version.json 同样嵌入 whatsnewList，notes 从整文件改为当前版段落；②APK——verCmp 语义化比较 + 更新弹窗按 (cur→target] 区间过滤升序展示（跨多版本依次全部展示），新增更新/安装完成后首次启动一次性弹「本次更新内容」（区间 (上次版本→当前版本]，全新安装只展示当前版说明；NAS 离线静默下次再试，shownFor 防重复）；旧清单无 whatsnewList 回退 legacy 字段；③NAS 网页——otaPoll done 时 sessionStorage 记录 {from: verify.from, to: version}，整页刷新后读出并按区间过滤 version.json.whatsnewList 弹「本次更新内容」浮层（复用黄历弹层样式，区间空/无数据不弹）
+· 兼容性：JSON 结构仅新增 whatsnewList 字段（旧客户端忽略未知键）；旧 version.json 无 whatsnewList 时 APK 回退 legacy whatsnew；whatsnew.txt 数据源格式不动（逐版本段落天然兼容）；无需数据迁移
+· 自测：make-release 产物断言（恒写版本戳/manifest 错配报错/notes 单版段落/whatsnewList 解析与区间过滤 JS 镜像测试）、py_compile、全部改动 JS node --check、MainActivity 区间逻辑走查通过
+
+
+v2.4.0（NAS 端 / 手机 APK 更新）—— APK 2.1.18/vc46：自动更新全链路加固 + APP 远程触发更新
+· 服务端 server.py（OTA 加固 B1-B12）：①日志规范——新增 ota_log 分级日志（[INFO]/[WARN]/[ERR]）覆盖 检测开始/每次 API 尝试/检测结果/新版本/下载开始/断点错位重下/进度/校验/解压/换入/回滚/调度唤醒 全链路，含版本号与更新包地址，不记录密钥；②检测加固——GitHub API 直连 3 次重试（2s/4s 退避，仅网络类或 403/429），失败进镜像兜底，结果缓存补 version 字段（修复升级确认框目标版本恒空）；③下载加固——进度广播 1s 节流，Range 错位/缺 Content-Range 时删缓存整包重下并计入重试（连续错位报明确错误终止，不再死循环），manifest 无 sha256 时 WARN 提示；④安装加固——新增「仅下载」档（校验通过即停在就绪等待安装），取消判定优先于就绪判定，解压/换入广播独立进度（30/70/90%），换入失败回滚留 WARN；⑤备份回滚——data.json 快照按 mtime 取最新还原并轮换保留 3 份，启动校验兼容旧缓存（无 version 键降级 info）；⑥调度修复——自动安装改走统一异步入口（消除绕过互斥的竞态双开窗口），磁盘预检异常归类，自动检查关闭时清下次检测时间，每轮写下次检测时间；⑦鉴权——新增远程更新授权码（32 位 hex 随机），写操作（应用更新/取消/策略保存/远程触发/授权码重置）走「同源放行+跨源需授权码」恒时比较校验；新增 POST /api/ota/remote {token, action: check|download|install}（更新中返回 busy）与 DELETE /api/file?path=pic/...（pic/ 白名单+路径防穿越，附件删除同步回收远端文件）；⑧策略——检查间隔白名单扩至 1-168 小时，安装窗口 HH:MM 严格校验
+· 前端（home.js/index.html）：版本更新页新增 上次检测/下次自动检测 展示、20+ 类错误码→中文映射、远程更新区块（NAS 页面查看/复制/重置授权码；APP 端粘贴授权码后可 远程检查/远程下载/远程安装，安装需二次确认弹窗）、更新任务进行中打开页面自动接管轮询、空闲态兜底提示（不再卡「更新中…」）、检查间隔下拉含天级选项且 24 整倍数显示为「天」、安装窗口非法格式拒绝保存
+· 复测修复：C1 测试连接改显式传参不再提前改写服务器地址（防测试窗口内 15s 轮询把未验证地址的镜像数据拉进本地/脏分区推往错误服务器，家当分区含敏感字段属数据外泄风险）；C2 家当提前提醒 remindDays=0 口径统一（小组件+主页角标：0=不提前仅到期/过期计入，旧数据未设置沿用缺省 7 天）；C3 删除附件同步删除 NAS 远端文件（原实现只删本地，pic/ 永久残留）；C4 小组件时间段缺一边不再显示悬空「-」
+· 兼容性：JSON 存储结构/seq 分区同步协议零变更、无数据迁移；旧 ota_cache.json（无 version 键）自动兼容；旧检查间隔配置数值兼容；授权码首次打开设置页自动生成；旧 APK 无远程区块不受影响；OTA 更新协议（version.json/SHA256SUMS/资产名）未变
+· 自测：py_compile 通过；全部改动 JS node --check 通过；Node 断言脚本（间隔换算/空闲兜底/错误码映射/测试连接不落盘/remindDays 口径/时间段兜底 + 既有 17 项提醒断言）通过；本地 server.py 实测 鉴权闸门（无 token/错 token 403、同源放行）/remote 三档/busy 拒重/DELETE /api/file 校验 通过
+
+
+v2.3.0（APK 2.1.17/vc45 + memo-todo v1.6.5）—— 事项提醒「已授权仍收不到」修复
+· 根因排查：①主因=国产 ROM 电池优化/自启动管理拦截 AlarmManager（通知权限 granted 但后台/杀进程后闹钟广播不达），旧版 reminderEnv 仅检测通知权限+精确闹钟，电池策略完全未覆盖也无引导；②次因=通知渠道被用户单独关闭（POST_NOTIFICATIONS granted 但渠道 importance=NONE，且 createNotificationChannel 对已存在渠道不生效无法自愈）→ 两者都静默失败。旧调度链路本身正确（替换式排程/先撤后注/启动+开机重排均已在 v2.1.38 落地），本次为可观测性与引导补齐
+· 原生（APK 2.1.17/vc45）：①Manifest 新增 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS（点「去加白」弹系统确认框用，仅用户主动触发；侧载不受商店审核限制）；②ReminderHelper 新增持久化调度日志 filesDir/reminder_log.json（环形 ≤200 条，synchronized+原子写，事件 set/reg/skip/ok/fail/cancel 含 id、提醒时刻、失败原因；写失败仅 logcat 不影响主链路）+ notifyItem 渠道关闭检测（importance==NONE 记 fail:channel_off）；③MainActivity reminderEnv 增加 battery（isIgnoringBatteryOptimizations）/channel（on|off|na）字段、新增 openBatterySettings（确认框失败回退电池优化列表页）与 reminderLog 桥方法；④ReminderReceiver 触发状态由 notifyItem 的 ok/fail 承载
+· JS（memo-todo v1.6.5）：①refreshReminderEnv 落 mt_battery_ok/mt_channel（旧 APK 无新字段不写，提示行不出现，向后兼容）；②提醒设置页新增电池未加白行（去加白）、渠道关闭行（去开启）、常驻电池策略说明文案；③条目时间保存成功轻提示「时间已更新 · 提醒已设置 ⏰」（设了提醒时）；④notifyMissedReminders 错过回看 24h→72h（更早过期项不再静默丢弃，超 72h 仍丢弃防隔月轰炸）；⑤我的页新增「提醒与通知」卡（权限状态一览 + 提醒调度日志入口，弹层展示最近 50 条新→旧；无桥环境隐藏）
+· 兼容性：调度日志为 APK 侧私有文件不进同步分区；reminders.json/todo.lists 结构零变更；旧事项缺 remind 字段由 normItem 归一为 []（既有行为）；同步合并策略未动；NAS 网页端无 AndroidBridge 新方法入口自动隐藏；OTA 协议未变
+· 自测：javac 编译通过（9 源文件）；JS node --check 全过；build-apk 产出 mini-family-v2.1.17.apk；提醒断言脚本全过（见版本说明）
+
+v2.2.0（NAS 端 / 各模块更新）—— 全项目体检批次修复（60+ 项，无破坏性数据迁移）
+· 服务端 server.py 加固：①数据损坏保护——load_state 解析失败时把 data.json 改名 .corrupt-<ts> 留底、置 _DATA_CORRUPT 标志，GET /api/data 返回 corrupt 标记，POST 拒写 503（宁可同步失败不静默覆盖坏数据），POST /api/ota/restore-data 恢复成功自动复位标志，do_migrate 损坏时拒迁移；②CSRF——新增 _same_origin_safe()，POST /api/* 校验 Origin（无 Origin/null 放行兼容 curl 与 APK file://，跨源 403）；③分区名白名单 ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ 防路径/键注入；④OTA 状态读写加 OTA_STATE_LOCK 互斥、ota_cache.json 原子写、ver_tuple 支持预发布后缀排序、镜像兜底扩展到 http_403/429、206 缺 Content-Range 时重下、下载退避可取消、_server_self_update 无 serverSha256 拒热更（防 RCE）、解压后校验 www 结构（index.html+version.txt）、autoInstall 要求清单带 sha256、快照 60s 节流、save_file 临时名唯一化；⑤/pic/ 读取 unquote 编码路径
+· 自动更新入口（home.js）：检查按钮防重入；force 整包场景禁用「立即安装」并提示走飞牛应用中心
+· 备份导入页 import.html：分区名/文件名 HTML 转义（防注入）、勾选项改序号定位、失败原因如实展示、明确提示备份不含图片附件（需另复制 data/pic/）
+· 提醒链路（memo-todo v1.6.4）：①remindBase 过期重复项沿原 due 锚点逐周期推进（guard 800 上限），周任务不再漂移星期几、长周期不再失联；②新增 reminderAlarmsIn(fromTs,toTs) 按自然日枚举发生日：scheduleReminders 滚动下发未来 7 天（APP 多天不打开仍有闹钟）、notifyMissedReminders 回看 24h 补提示；③闹钟 id 含发生时刻 ts（原生 PendingIntent 按 id.hashCode() 区分，同条目多天不再互相覆盖）；④无 due 重复项只在真实当天生成一次（不被逐日迭代排成每天）；⑤窗口从前一日起枚举补齐首日发生日；⑥错过扫描异常保护+已提示记录上限 200
+· 启动脚本 cmd/main：新增 wait_healthy()（启动/回滚后最多 8s 探测 /api/debug，进程存活即放行），替代固定 sleep 1 的误判
+· 模块批次（均 bump 版本，详见各仓库提交）：belonging-mgr v1.6.1（预览崩溃/过滤绕过/配额提示/链接防注入/隐私补加密）、photo-book v2.0.2（预览传参崩溃/2000 张上限/未知时间分组/pointercancel）、time-calendar（写失败回滚/2/29 平年跳过/删除确认/导入确认/视图钳制）、health-center v1.0.1（报告提醒锚定报告日，不再每天滑动重写日历）、family-finance v1.4.2（落盘失败如实返回/人情回滚/镜像 ts）、car-care v1.4.1（导入按 id 并集不清空缺失分区/空周期不回填/充电口径）、contacts v1.1.1（号码判重归一化/vcf GBK 回退/生日合法性）、family-tree v1.6.2（改名镜像/跨族谱清引用/父母配偶联动/暗色可读）、family-recipe v1.5.2（照片前缀校验/esc/保质期）、growth-tracker v1.2.1（范围校验）、travel-plan v1.2.1（日期倒挂/删除确认）、weather-pro v1.2.1（日期标签/经纬度缓存）；主站 quad-add 保存回读校验、widget-data 失败日志
+· 兼容性：无 JSON 结构变更、无数据迁移；分区名白名单兼容全部现有分区名；数据损坏隔离为新增保护路径，正常读写零改动；原生提醒清单字段未变（id 值格式变化由整量替换排程消化，APK 无需升级）；OTA 协议（version.json/SHA256SUMS/资产名）未变
+· 自测：py_compile 通过；16 个改动 js node --check 全过；提醒重锚/多天排程/回看 Node 断言 14 项全过；build-fpk 构建通过
+
+v2.1.39（NAS 端更新）—— 自动更新检查间隔即时生效修复
+· 核心修复（改间隔不生效）：调度线程 _ota_auto_loop 用 _OTA_AUTO_WAKE.wait(间隔) 睡眠，但全代码没有任何 .set() 调用——ota_save_cfg 保存新间隔后无法唤醒睡眠中的线程，改小间隔（如 24h→1h）最长要等旧间隔走完才生效（旧实现最长滞后 24 小时），用户感知"选了小时不生效"。修复：①ota_save_cfg 检测到 checkIntervalH 或 autoCheck 变化时 _OTA_AUTO_WAKE.set() 唤醒调度线程——立即按新配置检查一轮再按新间隔重新计时（等效取消旧任务+重注册，无需重启）；②wait 返回 True（被唤醒）后 clear()，防止 Event 残留 set 态导致 wait 立即返回空转烧 CPU；③唤醒与生效均写 ota_update.log（config: schedule woken / auto-check: schedule woken）便于排查
+· 前端（home.js/index.html）：①间隔下拉选项文案改为「1 小时」～「24 小时」，单位不再游离在 label 尾部（消除单位歧义，label 尾部"小时"文字移除）；②保存回显加请求序号（otaPolicySeq）——连续快速修改时多个 POST 并发返回乱序，旧响应直接丢弃不覆盖新值（修复显示错位）；③保存成功提示改为「已保存并立即生效：…间隔 X 小时…」；④策略区标题注明「改动即时保存并立即生效」
+· 版本修正：/api/debug 的 version 字符串积欠（2.1.36）→ 2.1.39，与 fpk/manifest 一致
+· 兼容性：checkIntervalH 为 v2.1.37 新增字段（小时制 1-24 白名单校验、缺失默认 6），不存在天级历史配置，旧配置升级后不丢不重置；配置结构与 /api/ota/config、/api/ota/state 协议未变；自动检查/手动检查/下载/校验/夜间窗口/失败回滚链路零改动
+· 自测：py_compile 通过；调度唤醒单测（保存 24h→1h 后 wait 立即返回并 clear，间隔不变不唤醒）通过；node --check home.js 通过
+
+v2.1.38（NAS 端 / 手机 APK 更新）—— APK 2.1.16：四象限新增丢失修复 + 定时提醒链路加固
+· 四象限组件「＋」快捷新增持久化修复（三重竞态）：①弹窗保存后毫秒级关闭，快照 200ms 防抖定时器随 WebView 销毁失效，组件看不到新条目——新增 XJWidget.pushNow 立即重建快照不走防抖；②Chromium localStorage 约 1 秒批量提交磁盘，弹窗关闭后进程若被桌面清理，末批提交（条目+同步 dirty 标记）一起丢，APP 打开后同步按非 dirty 分支用服务器旧数据整分区覆盖——新保存流程改为「写幂等队列→回读 localStorage 校验→立即重建快照→延时 1.2s 等提交落盘再关闭」，保存中按钮置「保存中…」防重复点击，校验不过不关弹窗保留内容；弹窗 Activity onDestroy 显式 webView.destroy() 触发 DOM storage 冲刷；③APP 的 memo-todo 页驻留后台时，桌面弹窗（同进程另一 WebView）写入的 localStorage 内存态不可见——页面回前台/聚焦时先 store.reload() 重读再渲染
+· memo-todo v1.6.3：重复任务勾选完成后生成的下一次条目此前丢失提醒设置（remind 字段未继承），重复事项只提醒第一次——现已完整继承提前量组合；提醒排程结果/通知权限/精确闹钟授权状态输出可排查日志（logcat tag ReminderHelper + chromium console）
+· 提醒调度加固（ReminderHelper）：全量替换排程清单前先按旧清单逐条撤销闹钟并撤掉通知栏已挂通知——此前已删除/改期/已完成条目的旧 PendingIntent 残留，形成幽灵提醒与重复通知；reminders.json 原子写（tmp+flush+rename），上一版自动留 .bak，主文件损坏时自动回退，不再整批提醒静默失效
+· 精确闹钟（Android 14+）：SCHEDULE_EXACT_ALARM 默认不授予，静默降级非精确闹钟导致到点延迟数分钟——声明 USE_EXACT_ALARM 安装即授予（侧载分发）；未授权设备提醒设置页显示提示与「去授权」入口
+· 通知权限引导（Android 13+）：权限申请改为主线程调用（此前 JavaBridge 线程直调不可靠）并处理申请结果记日志；被拒绝后不反复弹窗，提醒设置页显示红色提示行 +「去开启通知」入口；新增 reminderEnv/openNotifSettings/openExactAlarmSettings 三个 JS 桥
+· 错过提醒补提示：原生闹钟对过去时间不排程（静默跳过）——打开 memo-todo 页时对过去 24h 内到点但未完成的事项做一次性聚合 toast 提示（不补发系统通知防打扰，按天+条目去重 mt_remind_fired）
+· 通知点击直达：通知携带条目 ID 深链（wt=openitem&tid=），点击直接打开对应事项详情页（此前只落四象限页，不定位条目）
+· 提醒恢复：MainActivity 启动时按持久化清单 rescheduleAll 重排全部闹钟——覆盖安装升级后系统清空已注册闹钟的场景不再漏提醒（开机恢复 BootReceiver 此前已覆盖）；sync.js init() 加幂等护栏防轮询定时器叠加
+· 网页缓存参数：memo-todo index.html store/app→20261231b；mini-family index.html widget-data→20261231b；quad-add.html 引用 store/widget-data→20261231b
+
+v2.1.37（NAS 端 / 手机 APK 更新）—— APK 2.1.15：全模块图片统一预览 + 假期"休"标志修复 + OTA 自动更新策略
+· 四象限组件 ⟳ 局部刷新：刷新按钮改为广播原地刷新（不再拉起 APP）——APP 存活时先做一次远端对账+快照重建再重绘（复用 XJSync.poll/XJWidget.push，只注入两行 JS，不 reload，正在输入的内容不受影响）；进程不在时仅按当前快照重绘，数据新鲜度由打开 APP/系统 30 分钟定时/数据变更推送既有通道兜底
+· 设置·自动更新策略（默认全关，改动即时保存）：定时自动检查（1-24h 可配，默认 6h）/自动下载安装（可限夜间窗口 02:00-05:00）；打开设置页回显策略与上次自检结果，服务端新增 /api/ota/config、/api/ota/state 接口与定时检查线程
+· 图片统一预览（新组件 imgviewer，8 个模块全部接入：家当管理/健康中心/菜谱/车辆保养/旅行规划/族谱/照片书/时光日历）：点任意一张从当前图开始全屏预览（不再固定从第一张开始），序号指示（2/5）、左右切换（键盘 ←→ 也可）、点击遮罩/关闭按钮/ESC 退出；移动端双指缩放、拖动查看、双击放大还原、下滑关闭；桌面端滚轮缩放、鼠标拖动；按端能力支持保存原图（长按/右键/下载）；加载失败显示原因并一键重试；预览页展示原始文件名/上传时间/附件备注/所属业务分类/文件大小；查看期间页面滚动位置与表单编辑状态完整保留，不影响原有编辑/删除/替换/上传
+· 家当管理 v1.6.1：详情附件与表单草稿图接入统一预览（PDF 仍新窗口打开不受影响）；通讯录头像为取色首字样式无图片附件，不在预览范围
+· 时光日历假期"休"标志修复：连续法定假期（元旦/春节/国庆等）每一天都正确显示"休"，此前只有第一天显示——根因是 2027 年官方节假日数据缺失 + 旧版静默降级零报错；节假日数据新增启动校验（逐日条目格式/同日休班冲突/非法数据告警跳过，坏数据不再拖垮整月渲染）；详情弹窗新增假期条（节日名+放假/调休补班标注+数据来源提示），月/周/年视图与详情页统一走 holidayInfo 一套判定，调休补班日正确显示"班"；内置 2027 年法定节假日（国办发明电〔2026〕10号，2026-11-05 发布）
+· 网页缓存参数：新增 js/imgviewer.js v1.0.0；time-calendar holiday-data/lunar/modal→20261231a、app→20261231b；belonging-mgr→20261231b；其余接入模块 index/css/js→20261231a
+· 时光日历同步收录本批未单独发版的改动：纪念日倒计时分区（含备份导出/导入）与年视图跟手翻页优化
+
 v2.1.36（NAS 端 / 手机热更）—— 家当管理角色筛选修复 + 表单附件上传
 · 家当管理 v1.6.0 修复账号管理角色筛选全 0：点「全部」正常、切任一角色列表与计数清零——根因是筛选拿记录上的角色原值（迁移遗留的角色名称/失效 ID）直接比角色 ID，而迁移/多端同步/备份导入三条路径都不做归一化；现筛选与片计数统一按名称解析口径，点角色片列表=片计数，「未定义」片可筛出，选中角色后其他片计数不再清零，「通用（未分配）」片常驻
 · 历史数据自动修复：启动/迁移/同步/导入后自动把角色名称引用补全为角色 ID（已删除角色的引用保留进「未定义」桶可手动改归属，数据不丢）；「我的·数据迁移」新增角色引用修复统计（ID 映射改写/按名称补全/保留未匹配 + 校验总数），并修复失效 ID 被误建为「rxxxxxx」垃圾角色的问题

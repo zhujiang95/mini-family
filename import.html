@@ -74,7 +74,8 @@
 
   <div class="card steps">
     提示：导入是「分区写入」，只覆盖勾选的分区（同分区整包替换），服务器上其他分区不受影响；
-    导入前建议先点「备份 NAS 当前数据」。支持的文件格式：<br>
+    导入前建议先点「备份 NAS 当前数据」。备份文件只含 JSON 数据，图片附件需另行复制 NAS 上的
+    data/pic/ 目录。支持的文件格式：<br>
     · 小家庭完整备份（data.json，含多个分区）——勾选其中需要的分区导入；<br>
     · 族谱导出 JSON（family-data：persons/familyName）——自动作为「族谱」分区导入。
   </div>
@@ -147,10 +148,18 @@
     return '-';
   }
 
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  var parsedNames = []; // 当前文件分区名顺序（checkbox 用序号 id：分区名来自外部文件，不能直接拼进 HTML/id）
+
   function renderSecs(f, parsed) {
-    var names = Object.keys(parsed.sections);
-    var html = '文件：<b>' + f.name + '</b>（' + f.size + ' 字节）<br>';
-    names.forEach(function (n) {
+    parsedNames = Object.keys(parsed.sections);
+    var html = '文件：<b>' + esc(f.name) + '</b>（' + f.size + ' 字节）<br>';
+    parsedNames.forEach(function (n, i) {
       var count = countOf(parsed.sections[n].data);
       var srv = srvCounts[n];
       var st;
@@ -158,11 +167,11 @@
       else if (srv === 0) st = '<span class="meta">服务器暂无此分区</span>';
       else st = '<span class="meta" style="color:#c0392b;font-weight:700">服务器已有 ' + srv +
         ' 条 · 导入将整分区覆盖！</span>';
-      html += '<div class="sec"><input type="checkbox" checked id="ck-' + n + '">' +
-        '<span class="nm"><label for="ck-' + n + '">' + n + '</label></span>' +
+      html += '<div class="sec"><input type="checkbox" checked id="ck-' + i + '">' +
+        '<span class="nm"><label for="ck-' + i + '">' + esc(n) + '</label></span>' +
         '<span class="meta">' + count + ' 条</span>' + st + '</div>';
     });
-    if (parsed.notes.length) html += '<div class="note">' + parsed.notes.join('<br>') + '</div>';
+    if (parsed.notes.length) html += '<div class="note">' + parsed.notes.map(esc).join('<br>') + '</div>';
     var fi = $('fileInfo');
     fi.style.display = 'block';
     fi.innerHTML = html;
@@ -216,8 +225,8 @@
   $('btnGo').onclick = function () {
     if (!payload) return;
     var picked = {};
-    Object.keys(payload.sections).forEach(function (n) {
-      var ck = $('ck-' + n);
+    parsedNames.forEach(function (n, i) {
+      var ck = $('ck-' + i);
       if (!ck || ck.checked) picked[n] = payload.sections[n];
     });
     if (!Object.keys(picked).length) { msg('请至少勾选一个分区。', false); return; }
@@ -236,7 +245,7 @@
       headers: { 'Content-Type': 'text/plain' }, // 简单请求，免 CORS 预检
       body: JSON.stringify({ app: 'mini-family', sections: picked })
     }).then(function (r) { return r.json(); }).then(function (res) {
-      if (!res || !res.ok) throw new Error((res && res.error) || '服务器拒绝');
+      if (!res || !res.ok) throw new Error((res && (res.err || res.error)) || '服务器拒绝');
       var parts = [];
       var seqs = res.seqs || {};
       Object.keys(picked).forEach(function (n) {
@@ -266,7 +275,9 @@
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
       var n = d.sections ? Object.keys(d.sections).length : 0;
-      msg('备份完成：当前 NAS 共 ' + n + ' 个分区，已下载到本地。', true);
+      msg('备份完成：当前 NAS 共 ' + n + ' 个分区，已下载到本地。\n' +
+        '注意：备份只含 JSON 数据，不含图片附件（pic/ 目录）。\n' +
+        '完整备份请另在 NAS 上复制应用数据目录下的 data/pic/ 文件夹。', true);
     }).catch(function (e) {
       msg('备份失败：' + e.message, false);
     }).finally(function () { btn.disabled = false; });

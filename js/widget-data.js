@@ -42,7 +42,7 @@
   var QUAD_NAMES = ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要'];
   var QUAD_ICONS = ['🔥', '⭐', '⚡', '🍂'];
   var BEL_KEY_NAMES = { cert: '证件', contract: '合同', invoice: '发票', ticket: '票据',
-    policy: '保单', account: '账号密码', medicine: '药品', car: '车辆资料',
+    policy: '保单', account: '账号密码', medicine: '药品', jewelry: '珠宝首饰', car: '车辆资料',
     house: '房产资料', pay: '银行卡/支付', other: '家当' };
   var FEST_WHITELIST = ['元旦', '情人节', '元宵节', '妇女节', '植树节', '愚人节',
     '清明', '清明节', '劳动节', '青年节', '母亲节', '儿童节', '父亲节', '端午节',
@@ -56,7 +56,9 @@
     } catch (e) { return fb; }
   }
 
-  // 镜像 + 模块本地合并（同 id 本地优先——模块页内改动最及时）
+  // 镜像 + 模块本地合并：本地键先入（模块页改动最及时），镜像只补本地没有的 id。
+  // 2026-12-31 修复：旧实现镜像先占位、同 id 本地被跳过 = 镜像（服务器旧快照）覆盖本地，
+  //   导致小组件把未完成事项渲染成已完成（勾选/取消被旧镜像打回）。与 home.js 同名函数对齐。
   function mergeSource(localKey, mirrorKey) {
     var map = {};
     var out = [];
@@ -64,9 +66,15 @@
       if (!x || !x.id || map[x.id]) return;
       map[x.id] = 1; out.push(x);
     }
-    (readJSON(mirrorKey, []) || []).forEach(put);
     (readJSON(localKey, []) || []).forEach(put);
+    (readJSON(mirrorKey, []) || []).forEach(put);
     return out;
+  }
+
+  // done 严格归一（与 store.js normItem 同规则，2026-12-31）：仅 true/1/'1'/'true' 视为已完成；
+  //   缺省/null/''/0/'0'/'false'/未知值一律未完成（镜像数据未经 store 归一，读取处兜底）
+  function doneOf(v) {
+    return v === true || v === 1 || v === '1' || v === 'true';
   }
 
   function pad2(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
@@ -257,7 +265,11 @@
     var out = [];
     mergeSource('mt_lists_v1', MIRROR_KEYS['todo.lists']).forEach(function (l) {
       if (!l || !Array.isArray(l.items)) return;
-      l.items.forEach(function (it) { if (it && it.text) out.push(it); });
+      l.items.forEach(function (it) {
+        if (!it || !it.text) return;
+        it.done = doneOf(it.done); // 镜像旧数据 done 可能是字符串/数字，读取处统一归一
+        out.push(it);
+      });
     });
     return out;
   }
@@ -324,7 +336,7 @@
       } else parts.push(due.replace(/-/g, '/') + ' ' + wd); // 跨年带完整年份
     }
     if (tmode === 'allday') parts.push('全天');
-    else if (tmode === 'range') parts.push(st + '-' + et);
+    else if (tmode === 'range') parts.push(st && et ? st + '-' + et : (st || et)); // 缺一边不输出悬空连字符（2026-12-31 修复·复测 C4）
     else if (tmode === 'point' && st) parts.push(st);
     return parts.join(' ');
   }
@@ -557,7 +569,9 @@
   // ---------- 家当管理（临期 + 快捷分类） ----------
   function belData(now) {
     var today = stripD(now || new Date());
-    var cats = readJSON('bl_cats_v1', []) || [];
+    /* v2.6.1：过滤已删除分类墓碑（belonging-mgr v1.7.0 分类逻辑删除后 bl_cats_v1
+     * 会带 del:1 记录，不过滤会在桌面组件快捷分类里出现已删分类） */
+    var cats = (readJSON('bl_cats_v1', []) || []).filter(function (c) { return c && !c.del; });
     var items = mergeSource('bl_items_v1', MIRROR_KEYS['bel.items']);
     var due = [];
     items.forEach(function (it) {
@@ -565,8 +579,11 @@
       var end = parseD(it.end);
       if (!end) return;
       var left = Math.round((end - today) / 864e5);
-      var line = (it.remindDays > 0 ? it.remindDays : 7); // 提前提醒线（与角标同口径）
-      if (left > line) return; // 已过期（负数）与提醒线内才展示
+      // 提前提醒线（与角标同口径，2026-12-31 修复·复测 C2）：remindDays=0 表示不提前提醒，
+      // 仅到期当天/已过期展示；旧数据未设置该字段沿用缺省 7 天
+      if (it.remindDays > 0) { if (left > it.remindDays) return; }
+      else if (it.remindDays === 0) { if (left > 0) return; }
+      else if (left > 7) return;
       var icon = '📦', catName = BEL_KEY_NAMES[it.key] || '';
       for (var i = 0; i < cats.length; i++) {
         if (cats[i] && cats[i].id === it.catId) { icon = cats[i].icon || icon; catName = cats[i].name || catName; break; }
@@ -631,21 +648,30 @@
     if (timer) return;
     timer = setTimeout(function () {
       timer = null;
-      try {
-        if (window.AndroidBridge && window.AndroidBridge.saveWidgetData) {
-          window.AndroidBridge.saveWidgetData(JSON.stringify(buildPayload()));
-        }
-      } catch (e) { /* 无原生桥或序列化失败时静默 */ }
+      pushNow();
     }, 200);
+  }
+  // 立即重建快照（不走防抖）：桌面快捷新增弹窗 quad-add.html 保存后随即 closePopup 销毁
+  // WebView，防抖定时器随之失效会导致快照漏更（组件看不到新条目）；弹窗保存必须走此入口
+  function pushNow() {
+    try {
+      if (window.AndroidBridge && window.AndroidBridge.saveWidgetData) {
+        var r = window.AndroidBridge.saveWidgetData(JSON.stringify(buildPayload()));
+        if (r && typeof r === 'string' && r.indexOf('err:') === 0) {
+          console.warn('[XJWD] 组件快照写入失败: ' + r); // 磁盘满/序列化异常：组件停留旧快照
+        }
+      }
+    } catch (e) { /* 无原生桥或序列化失败时静默 */ }
   }
 
   window.XJWD = {
     build: buildPayload,
     push: push,
+    pushNow: pushNow,
     collectCountdown: collectCountdown,
     febRange: febRange,
     mergeSource: mergeSource,
     readJSON: readJSON
   };
-  window.XJWidget = { push: push };
+  window.XJWidget = { push: push, pushNow: pushNow };
 })();

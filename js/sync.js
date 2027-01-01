@@ -5,7 +5,10 @@
 // XJ.getServer()（xj_server），模块内不再各自配置。
 // 分区命名约定：cal.*（时光日历）/ tree.*（小家族）/ 后续 <前缀>.*，防止互相覆盖。
 window.XJSync = {
-  state: { on: false, last: {}, pushTimer: null },
+  // conn 连接状态机（2027-01-01 需求①）：'na'=本地模式（未配置地址，不统计）
+  // /'on'=远端已连 /'off'=远端失联（连续≥2次 poll 失败后广播 xjsyncoffline，
+  // 恢复成功广播 xjsynconline）。失联期间不动任何分区数据：本地数据原样保留。
+  state: { on: false, last: {}, pushTimer: null, conn: 'na', fails: 0 },
   parts: {},      // 分区注册表：name -> { read, write, isDirty, setDirty, isEmpty, merge? }（merge：冲突并集合并，见 poll）
   onChange: null, // 任一分区被远端更新后的回调（各页面自行指向刷新函数）
 
@@ -14,9 +17,16 @@ window.XJSync = {
     return (s ? s : '') + '/api/data';
   },
 
-  // 设置页「测试连接」：拉取一次并返回 { ok, err }
-  test() {
-    return fetch(this.api(), { cache: 'no-store' })
+  // 设置页「测试连接」：拉取一次并返回 { ok, err }。
+  // base 显式传参（2026-12-31 修复·复测 C1）：测试候选地址期间绝不改写 xj_server——
+  // 原实现在 home.js 里先 setServer 再调本方法，测试返回前的窗口内 15s 轮询 / focus /
+  // 防抖推送会用「未验证的新地址」拉镜像数据甚至把本地脏分区推到错误服务器
+  // （家当分区含账号密码字段，输错成别家同款服务时等于数据外泄）
+  test(input) {
+    let base = (input == null ? XJ.getServer() : String(input)).trim();
+    if (base && !/^https?:\/\//i.test(base)) base = 'http://' + base; // 与 XJ.setServer 同口径
+    base = base.replace(/\/+$/, '');
+    return fetch(base + '/api/data', { cache: 'no-store' })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(remote => {
         if (remote.app && remote.app !== XJ.APP) {
@@ -68,7 +78,13 @@ window.XJSync = {
 
   // 启动接入：先拉一次；此后 15 秒轮询 + 窗口聚焦/切回时拉取。
   // 主页（只读镜像分区）与模块页面均调用。
+  // 幂等护栏（2026-12-31）：重复调用只补一次 poll，禁止叠加 setInterval（轮询定时器泄漏）
   init() {
+    if (this._inited) {
+      this.poll();
+      return;
+    }
+    this._inited = true;
     this.poll();
     setInterval(() => this.poll(), 15000);
     window.addEventListener('focus', () => this.poll());
@@ -83,6 +99,11 @@ window.XJSync = {
       .then(remote => {
         if (remote.app && remote.app !== XJ.APP) return; // 不是小家庭的数据服务
         this.state.on = true;
+        this.state.fails = 0;
+        if (this.state.conn !== 'on') {
+          this.state.conn = 'on';
+          window.dispatchEvent(new Event('xjsynconline'));
+        }
         const sections = remote.sections || {};
         let needPush = false;
         let changed = false;
@@ -123,7 +144,19 @@ window.XJSync = {
         if (needPush) this.push();
         if (changed && this.onChange) this.onChange();
       })
-      .catch(() => { /* 无服务端或网络异常：保持本地模式，等待下个周期 */ });
+      .catch(() => {
+        // 远端模式连续失败 → 广播离线（2027-01-01 需求①）：页面据此区分提示
+        // 「远端不可用，当前使用本地数据」；本地模式（未配置地址）静默，不误报。
+        // 此处不动分区数据：列表/条目保持本地原样，绝不因远端失联清空。
+        let base = '';
+        try { base = (XJ.getServer() || '').trim(); } catch (e2) { /* 忽略 */ }
+        if (!base) return;
+        this.state.fails++;
+        if (this.state.fails >= 2 && this.state.conn !== 'off') {
+          this.state.conn = 'off';
+          window.dispatchEvent(new Event('xjsyncoffline'));
+        }
+      });
   },
 
   // 只推送 dirty 分区；服务器为各分区分配新 seq 后返回
@@ -147,6 +180,11 @@ window.XJSync = {
     }).then(res => {
       if (!res || !res.ok) throw new Error('bad response');
       this.state.on = true;
+      this.state.fails = 0;
+      if (this.state.conn !== 'on') {
+        this.state.conn = 'on';
+        window.dispatchEvent(new Event('xjsynconline'));
+      }
       for (const name of names) {
         if (res.seqs && res.seqs[name]) this.state.last[name] = res.seqs[name];
         this.parts[name].setDirty(false);

@@ -6,9 +6,14 @@
 //   · 本地 IndexedDB（库 xjfiles）即时保存兜底，NAS 可达时后台补传 /api/file；
 //   · 读取优先 NAS /pic/<relPath>（长缓存），失败自动回退本地 blob（离线可用）；
 //   · 文件不做压缩/转码，原样保存。
+// v1.1.2（2027-01-01）：多端图片展示修复——url/attach 改为 relPath 存在即 NAS 直链优先，
+//   不再依赖 JSON 里陈旧的 up 标志（历史数据 up=0 但 NAS 文件已存在 → 其他端不显示）；
+//   另暴露 localUrl 供 imgviewer 做加载失败本地回退。旧 API 完全兼容，JSON 结构零变更。
+// v1.1.1（2026-12-31）：removeLocal 删除已上传附件时同步请求服务端删除远端 pic/ 文件
+//   （复测 C3；失败静默，孤儿由清理工具兜底）。旧 API 完全兼容。
 // v1.1.0（2026-12-31）：上传状态机 + 失败原因透出（stateOf/onState）+ 单文件重试（retry），
 //   供模块做上传进度/失败原因/重试入口 UI；旧 API 完全兼容。
-// 模块引入：<script src="../../js/fileservice.js?v=1.1.0"></script>（依赖 window.XJ 与 fetch）。
+// 模块引入：<script src="../../js/fileservice.js?v=1.1.2"></script>（依赖 window.XJ 与 fetch）。
 window.XJFiles = (function () {
   'use strict';
 
@@ -162,18 +167,21 @@ window.XJFiles = (function () {
       return { id: rec.id, relPath: rec.relPath, name: rec.name,
         size: rec.size, mime: rec.mime, ts: rec.ts, up: rec.up ? 1 : 0 };
     },
-    // 取可展示 URL：已上传且有服务器 → NAS 长缓存直链；否则本地 objectURL（找不到 reject）
+    // 取可展示 URL：relPath 存在即 NAS 直链优先（v1.1.2，不再依赖陈旧 up 标志——
+    // 历史 JSON 里 up 常停在 0：上传完成前保存/会话回调丢失都会导致永久 0，
+    // 旧逻辑让其他端永远走本地回退而无 blob → 不显示）。加载失败回退本地
+    // 由调用方处理（attach 内置 onerror 回退；imgviewer v1.0.1 同款回退）
     url: function (meta) {
       var base = serverBase();
-      var viaNas = base && meta && meta.up && meta.relPath;
-      var p = viaNas ? Promise.resolve(base + '/' + meta.relPath) : localUrl(meta && meta.id);
-      return p;
+      if (base && meta && meta.relPath) return Promise.resolve(base + '/' + meta.relPath);
+      return localUrl(meta && meta.id);
     },
-    // <img> 挂载：NAS 直链优先，onerror 自动回退本地 blob（覆盖离线/未上传/文件缺失）
+    // <img> 挂载：NAS 直链优先（relPath 即走，up 只作参考），onerror 自动回退
+    // 本地 blob（覆盖未上传完成/离线/文件缺失场景，多端展示修复 v1.1.2）
     attach: function (imgEl, meta) {
       if (!imgEl || !meta) return;
       var base = serverBase();
-      if (base && meta.up && meta.relPath) {
+      if (base && meta.relPath) {
         imgEl.onerror = function () {
           imgEl.onerror = null;
           localUrl(meta.id).then(function (u) { imgEl.src = u; })
@@ -185,10 +193,28 @@ window.XJFiles = (function () {
           .catch(function () { imgEl.style.display = 'none'; });
       }
     },
-    // 删除本地副本（物理文件清理阶段五提供 /api/orphans 工具，此处仅本地）
+    // 删除本地副本；已上传成功的附件同时请求服务端删除远端物理文件
+    // （2026-12-31 修复·复测 C3：原实现只删本地，NAS pic/ 文件永久残留。
+    //  服务端 DELETE /api/file 仅放行 pic/ 目录并做路径防穿越校验；远端删除失败静默，
+    //  不影响记录移除，孤儿文件仍可由清理工具兜底回收）
     removeLocal: function (id) {
       if (objUrls[id]) { try { URL.revokeObjectURL(objUrls[id]); } catch (e) { } delete objUrls[id]; }
-      return tx('readwrite', function (st) { st.delete(id); });
+      var base = serverBase();
+      // 先读记录（拿 relPath/up），再删本地，最后删远端——顺序避免读到已删空记录
+      return open().then(function (db) {
+        return new Promise(function (resolve) {
+          var t = db.transaction(STORE, 'readonly');
+          var rq = t.objectStore(STORE).get(id);
+          rq.onsuccess = function () { resolve(rq.result || null); };
+          rq.onerror = function () { resolve(null); };
+        });
+      }).then(function (rec) {
+        var remote = (base && rec && rec.up && rec.relPath)
+          ? fetch(base + '/api/file?path=' + encodeURIComponent(rec.relPath), { method: 'DELETE' })
+            .catch(function () { /* 远端删除失败静默，孤儿由清理工具兜底 */ })
+          : null;
+        return tx('readwrite', function (st) { st.delete(id); }).then(function () { return remote; });
+      });
     },
     pendingCount: function () {
       return all().then(function (recs) {
@@ -199,6 +225,7 @@ window.XJFiles = (function () {
     stateOf: function (id) { return fileStates[id] || null; },
     onState: function (fn) { stateCb = typeof fn === 'function' ? fn : null; },
     retry: retryOne,
+    localUrl: localUrl, // v1.1.2 暴露本地回退（imgviewer 放大预览 NAS 失败兜底用）
     uploadSoon: function () { setTimeout(function () { api.uploadPending(); }, 800); },
     uploadPending: uploadPending
   };
