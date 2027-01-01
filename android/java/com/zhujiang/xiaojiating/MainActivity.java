@@ -12,6 +12,7 @@ import android.content.ContentProviderOperation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -31,6 +32,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -42,6 +44,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 
 /**
@@ -148,7 +151,11 @@ public class MainActivity extends Activity {
                 view.evaluateJavascript("window.XJWidget && XJWidget.push()", null);
                 // 读用户配置的 NAS 地址（evaluateJavascript 返回 JSON 字面量，见 resolveServer）
                 view.evaluateJavascript("localStorage.getItem('xj_server')",
-                        v -> checkUpdate(resolveServer(v)));
+                        v -> {
+                            String base = resolveServer(v);
+                            checkUpdate(base);           // 有新版弹提示（区间过滤更新内容）
+                            showWhatsnewIfUpdated(base); // 升级安装后一次性弹「本次更新内容」
+                        });
             }
         });
         // 深链路由：小组件点击带 open/arg extra → 直接打开对应模块页，否则维持主页
@@ -337,26 +344,149 @@ public class MainActivity extends Activity {
                             .setNegativeButton("下次再说", (d, w) ->
                                     getSharedPreferences("ota", MODE_PRIVATE)
                                             .edit().putInt("skip", code).apply());
-                    if (whatsnew.isEmpty()) {
-                        b.setMessage("当前版本 v" + cur + "，更新包将从家庭 NAS 直接下载。\n现在更新吗？");
+                    // 区间过滤（2027-01-01 v2.6.0）：whatsnewList 按版本分段，只展示
+                    // (cur → target] 区间内的更新内容（跨多版本按序全部展示）；
+                    // 旧清单无 whatsnewList 时回退 legacy whatsnew 全文
+                    ArrayList<String[]> items = whatsnewInterval(parseWhatsnewList(j), cur, name);
+                    String body;
+                    if (!items.isEmpty()) {
+                        StringBuilder sb = new StringBuilder("当前 v").append(cur)
+                                .append(" → 新版 v").append(name).append("\n\n");
+                        for (String[] it : items) sb.append("v").append(it[0]).append("\n").append(it[1]).append("\n\n");
+                        body = sb.toString().trim();
+                    } else if (whatsnew.isEmpty()) {
+                        body = "当前版本 v" + cur + "，更新包将从家庭 NAS 直接下载。\n现在更新吗？";
                     } else {
-                        // 展示版本差异更新内容（fpk/whatsnew.txt 随 version.json 发布）
-                        int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
-                        TextView tv = new TextView(MainActivity.this);
-                        tv.setText("当前 v" + cur + " → 新版 v" + name + "\n\n" + whatsnew);
-                        tv.setTextSize(14);
-                        tv.setLineSpacing(0, 1.25f);
-                        tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
-                        ScrollView sv = new ScrollView(MainActivity.this);
-                        sv.addView(tv);
-                        b.setView(sv);
+                        body = "当前 v" + cur + " → 新版 v" + name + "\n\n" + whatsnew;
                     }
+                    int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
+                    TextView tv = new TextView(MainActivity.this);
+                    tv.setText(body);
+                    tv.setTextSize(14);
+                    tv.setLineSpacing(0, 1.25f);
+                    tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
+                    ScrollView sv = new ScrollView(MainActivity.this);
+                    sv.addView(tv);
+                    b.setView(sv);
                     b.show();
                 });
             } catch (Exception e) {
                 // 静默：无网络 / NAS 未就绪 / 无新版，不打扰正常使用
             }
         }).start();
+    }
+
+    // ===== 版本统一 & What's new 区间弹窗（2027-01-01 v2.6.0）=====
+
+    /** 语义化版本比较：剥离 'v' 前缀后逐段数值比较，缺段补 0；带预发布后缀（-rc1 等）
+     *  视为低于对应正式版（与 server.py ver_tuple 同规则）；任一段非纯数字时整体回退
+     *  字符串比较。返回 -1/0/1 */
+    private static int verCmp(String a, String b) {
+        String sa = a == null ? "" : a.trim().replaceAll("^[vV]", "");
+        String sb = b == null ? "" : b.trim().replaceAll("^[vV]", "");
+        int da = sa.indexOf('-'), db = sb.indexOf('-');
+        int prea = da >= 0 ? -1 : 0, preb = db >= 0 ? -1 : 0; // 预发布低于正式
+        String[] xa = (da >= 0 ? sa.substring(0, da) : sa).split("\\.");
+        String[] xb = (db >= 0 ? sb.substring(0, db) : sb).split("\\.");
+        try {
+            int n = Math.max(xa.length, xb.length);
+            for (int i = 0; i < n; i++) {
+                int x = i < xa.length ? Integer.parseInt(xa[i].trim()) : 0;
+                int y = i < xb.length ? Integer.parseInt(xb[i].trim()) : 0;
+                if (x != y) return x < y ? -1 : 1;
+            }
+            if (prea != preb) return prea < preb ? -1 : 1;
+            return 0;
+        } catch (NumberFormatException e) {
+            int c = sa.compareTo(sb);
+            return c < 0 ? -1 : c > 0 ? 1 : 0;
+        }
+    }
+
+    /** version.json.whatsnewList → [{v,t}] 列表（v=版本号, t=该版更新说明）；缺字段返回空表 */
+    private static ArrayList<String[]> parseWhatsnewList(JSONObject j) {
+        ArrayList<String[]> out = new ArrayList<>();
+        JSONArray arr = j.optJSONArray("whatsnewList");
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject it = arr.optJSONObject(i);
+            if (it == null) continue;
+            String v = it.optString("v", "").trim();
+            String t = it.optString("t", "").trim();
+            if (!v.isEmpty()) out.add(new String[]{v, t});
+        }
+        return out;
+    }
+
+    /** 区间过滤：返回 (from, to] 区间内更新内容的升序列表；
+     *  from 为空视为全新安装 → 只取当前版本（to）说明 */
+    private static ArrayList<String[]> whatsnewInterval(ArrayList<String[]> list, String from, String to) {
+        ArrayList<String[]> picked = new ArrayList<>();
+        if (from == null || from.trim().isEmpty()) {
+            for (String[] it : list) {
+                if (verCmp(it[0], to) == 0) { picked.add(it); break; }
+            }
+            return picked;
+        }
+        for (String[] it : list) {
+            if (verCmp(it[0], from) > 0 && verCmp(it[0], to) <= 0) picked.add(it);
+        }
+        Collections.sort(picked, (x, y) -> verCmp(x[0], y[0]));
+        return picked;
+    }
+
+    /** 更新/安装完成后首次打开弹「本次更新内容」（v2.6.0）：展示区间 (上次版本 → 当前版本]
+     *  内容（数据 NAS /version.json.whatsnewList；NAS 离线静默，下次启动再试；
+     *  shownFor 标记本版已展示）。全新安装（无上次版本记录）只展示当前版本说明。 */
+    private void showWhatsnewIfUpdated(final String base) {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            final SharedPreferences sp = getSharedPreferences("ota", MODE_PRIVATE);
+            final int curCode = pi.versionCode;
+            final String curName = pi.versionName;
+            final String prevName = sp.getString("lastVerName", "");
+            sp.edit().putInt("lastVerCode", curCode).putString("lastVerName", curName).apply();
+            if (curCode == sp.getInt("shownFor", 0)) return; // 该版本已展示过
+            if (base == null || base.isEmpty()) return;
+            final boolean fresh = prevName.isEmpty();
+            new Thread(() -> {
+                try {
+                    JSONObject j = new JSONObject(httpGet(base + "/version.json"));
+                    ArrayList<String[]> items = whatsnewInterval(parseWhatsnewList(j),
+                            fresh ? "" : prevName, curName);
+                    if (items.isEmpty()) {
+                        // 清单无匹配段落（NAS 清单过旧）：不弹，本版不再重试
+                        sp.edit().putInt("shownFor", curCode).apply();
+                        return;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    for (String[] it : items) sb.append("v").append(it[0]).append("\n").append(it[1]).append("\n\n");
+                    final String body = sb.toString().trim();
+                    final String title = fresh ? "小家庭 v" + curName + " 更新说明"
+                            : "本次更新内容（v" + prevName + " → v" + curName + "）";
+                    runOnUiThread(() -> {
+                        try {
+                            AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle(title).setPositiveButton("知道了", null);
+                            int dp = (int) (getResources().getDisplayMetrics().density + 0.5f);
+                            TextView tv = new TextView(MainActivity.this);
+                            tv.setText(body);
+                            tv.setTextSize(14);
+                            tv.setLineSpacing(0, 1.25f);
+                            tv.setPadding(6 * dp, 2 * dp, 6 * dp, 1 * dp);
+                            ScrollView sv = new ScrollView(MainActivity.this);
+                            sv.addView(tv);
+                            b.setView(sv).show();
+                        } catch (Exception e) {
+                            // 弹窗失败不影响主流程；shownFor 仍写入避免重复尝试
+                        }
+                        sp.edit().putInt("shownFor", curCode).apply();
+                    });
+                } catch (Exception e) {
+                    // NAS 不可达：静默，下次启动再试（shownFor 未写）
+                }
+            }).start();
+        } catch (Exception e) { /* ignore */ }
     }
 
     /** 下载 APK 到外部私有目录 apk/update.apk，期间用进度弹窗展示百分比 */

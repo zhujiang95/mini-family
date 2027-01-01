@@ -291,6 +291,22 @@ def local_web_version():
         return 'unknown'
 
 
+def pkg_manifest_version():
+    # 诊断字段（v2.6.0 版本统一）：best-effort 读安装根 fpk manifest 的 version= 行，
+    # 供 /api/debug 核对「飞牛应用中心版本（装包清单）vs NAS 网页 version.txt」是否漂移
+    # ——v2.4.0 事故里 web-dist.zip 携带旧戳（2.1.16），两者不一致正是自检提示版本跳转的根因
+    parent = os.path.dirname(APPDEST.rstrip('/')) if APPDEST.rstrip('/') != '/' else '/'
+    for p in (os.path.join(APPDEST, 'manifest'), os.path.join(parent, 'manifest')):
+        try:
+            with open(p, encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    if line.startswith('version='):
+                        return line.split('=', 1)[1].strip()
+        except OSError:
+            continue
+    return None
+
+
 def ver_tuple(v):
     # 'v1.9.2'/'1.9.2' → (1,9,2)；解析失败 → (0,);
     # 带预发布后缀（'2.1.11-rc1'/'-beta2' 等）→ 追加 -1 段，保证低于同名正式版 (2,1,11)
@@ -371,11 +387,13 @@ def _ota_fetch_json(url, timeout=15):
         return json.loads(r.read().decode('utf-8'))
 
 
-def ota_check():
+def ota_check(trigger='manual'):
+    # trigger：检查触发来源（manual 手动 / auto 定时自检 / remote APP 远程触发），
+    # 入日志便于区分「自检提示版本跳变」是哪条链路报出来的（v2.6.0 日志增强）
     cfg = ota_cfg()
     local = local_web_version()
     mirror_mode = False
-    ota_log('check: start local=%s repo=%s' % (local, cfg['repo']))
+    ota_log('check: start local=%s repo=%s trigger=%s' % (local, cfg['repo'], trigger))
     # 上次检测时间落盘（req：设置页展示「上次/下次检测」；无论成败都算一次检测动作）
     ota_state({'checkedAt': int(time.time() * 1000)})
     kind = msg = http = None
@@ -465,8 +483,10 @@ def ota_check():
         pass
     # version 键（2026-12-31 修复）：_ota_work 用 info['version'] 组装安装后自检的
     # verify['to']，缓存缺该键时 to 恒空串 → 自检版本项恒失败、设置页「上次更新自检」恒异常
-    ota_log('check: done local=%s remote=%s update=%s size=%s%s'
-            % (local, remote, 'yes' if upd else 'no', _fmt_b(asset.get('size') or 0),
+    # 日志字段（v2.6.0 req：本地版本/远端最新版本/比对结果/是否需要更新/拉取包地址/触发来源）
+    ota_log('check: done local=%s remote=%s update=%s url=%s size=%s trigger=%s%s'
+            % (local, remote, 'yes' if upd else 'no', asset.get('url') or '-',
+               _fmt_b(asset.get('size') or 0), trigger,
                ' via-mirror' if mirror_mode else ''))
     return info
 
@@ -1067,7 +1087,7 @@ def _ota_auto_loop():
         cfg = ota_cfg()
         if cfg.get('autoCheck'):
             try:
-                r = ota_check()
+                r = ota_check(trigger='auto')
                 if r.get('update'):
                     a = r.get('asset') or {}
                     ota_log('auto-check: update %s (size %s)' % (r.get('remote'), a.get('size')))
@@ -1875,7 +1895,10 @@ class Handler(SimpleHTTPRequestHandler):
                 _installers = {}
             return self.send_json(200, {
                 'ok': True, 'app': APP, 'port': PORT,
-                'version': '2.4.0', 'req_path': self.path,
+                # 版本统一（v2.6.0）：不再硬编码——NAS 网页版本以 www/version.txt 为准，
+                # pkg_version=装包 manifest 版本（飞牛应用中心展示值），两者不一致即可诊断
+                'version': local_web_version(), 'pkg_version': pkg_manifest_version(),
+                'req_path': self.path,
                 'trim_pkgvar': os.environ.get('TRIM_PKGVAR'),
                 'trim_appdest': os.environ.get('TRIM_APPDEST'),
                 'appshare_dir': APPSHARE_DIR,
@@ -2093,7 +2116,7 @@ class Handler(SimpleHTTPRequestHandler):
             ota_log('remote: action=%s from %s' % (action, self.address_string()))
             if action == 'check':
                 try:
-                    return self.send_json(200, {'ok': True, 'result': ota_check()})
+                    return self.send_json(200, {'ok': True, 'result': ota_check(trigger='remote')})
                 except OTAError as e:
                     return self.send_json(200, {'ok': False, 'err': str(e), 'code': e.code})
             if action == 'download':

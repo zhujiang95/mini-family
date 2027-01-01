@@ -123,17 +123,23 @@ body {
 }
 .ym:active { color: var(--zhu); }
 
-/* 黄历词条解释弹层（对齐 #settings-sheet 的观感） */
-#alm-mask {
+/* 黄历词条解释弹层 + What's new 区间弹层（对齐 #settings-sheet 的观感） */
+#alm-mask, #wn-mask {
   position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 90;
 }
-#alm-sheet {
+#alm-sheet, #wn-sheet {
   position: fixed; left: 16px; right: 16px; bottom: 0; z-index: 91;
   background: var(--card); border-radius: 20px 20px 0 0;
   padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
   max-height: 60dvh; overflow-y: auto;
 }
 #alm-sheet .sheet-title { margin-bottom: 8px; }
+#wn-sheet .sheet-title { margin-bottom: 12px; text-align: center; }
+#wn-body {
+  white-space: pre-wrap; word-break: break-word;
+  font-family: inherit; font-size: 14px; line-height: 1.7;
+  color: var(--text); margin: 0 0 12px;
+}
 .alm-sheet-kind { text-align: center; margin-bottom: 12px; }
 .alm-kind {
   display: inline-flex; align-items: center; justify-content: center;

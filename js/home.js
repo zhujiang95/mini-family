@@ -1189,6 +1189,61 @@
     }).catch(e => otaStatus('读取日志失败：' + e.message));
   }
 
+  // ---------- What's new 区间弹窗（2027-01-01 v2.6.0）----------
+  // OTA 更新完成后（otaPoll done）sessionStorage 记录 {from,to}，整页刷新后在此弹出
+  // 区间 (from → to] 的更新说明；数据源 www/version.json 的 whatsnewList（build-fpk
+  // 从 fpk/whatsnew.txt 按版本段落解析）。区间为空/无清单数据则不弹。
+  // 语义化版本解析：{core: 主版本段数组, pre: 预发布=-1/正式=0}（与 server ver_tuple 同规则）
+  function verNums(v) {
+    const s = String(v || '').trim().replace(/^[vV]/, '');
+    const dash = s.indexOf('-');
+    const core = (dash >= 0 ? s.slice(0, dash) : s);
+    const out = [];
+    core.split('.').forEach(p => { const m = p.match(/^\d+/); if (m) out.push(+m[0]); });
+    if (!out.length) return null;
+    return { core: out, pre: dash >= 0 ? -1 : 0 };
+  }
+  function verCmpJs(a, b) {
+    const A = verNums(a), B = verNums(b);
+    if (!A || !B) { const sa = String(a), sb = String(b); return sa === sb ? 0 : (sa < sb ? -1 : 1); }
+    const n = Math.max(A.core.length, B.core.length);
+    for (let i = 0; i < n; i++) {
+      const x = A.core[i] || 0, y = B.core[i] || 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    if (A.pre !== B.pre) return A.pre < B.pre ? -1 : 1;
+    return 0;
+  }
+  // 升序返回 (from, to] 区间的 [{v,t}]；from 为空视为全新安装 → 只取 to 本版说明
+  function whatsnewInterval(list, fromV, toV) {
+    if (!Array.isArray(list) || !list.length) return [];
+    if (!fromV) return list.filter(it => it && it.v && verCmpJs(it.v, toV) === 0).slice(0, 1);
+    const picked = list.filter(it => it && it.v &&
+      verCmpJs(it.v, fromV) > 0 && verCmpJs(it.v, toV) <= 0);
+    picked.sort((a, b) => verCmpJs(a.v, b.v));
+    return picked;
+  }
+  function closeWhatsnew() {
+    $('wn-mask').classList.add('hidden');
+    $('wn-sheet').classList.add('hidden');
+  }
+  function showWhatsnewAfterUpdate() {
+    let seg = null;
+    try { seg = JSON.parse(sessionStorage.getItem('xj_whatsnew') || 'null'); } catch (e) { /* 忽略 */ }
+    if (!seg) return;
+    try { sessionStorage.removeItem('xj_whatsnew'); } catch (e) { /* 忽略 */ }
+    if (!seg.to || (seg.from && verCmpJs(seg.from, seg.to) >= 0)) return; // 无有效区间不弹
+    fetch('version.json?t=' + Date.now()).then(r => r.ok ? r.json() : Promise.reject(new Error('no manifest')))
+      .then(manifest => {
+        const items = whatsnewInterval(manifest && manifest.whatsnewList, seg.from || '', seg.to);
+        if (!items.length) return;
+        $('wn-title').textContent = '本次更新内容（v' + seg.from + ' → v' + seg.to + '）';
+        $('wn-body').textContent = items.map(it => 'v' + it.v + '\n' + (it.t || '')).join('\n\n');
+        $('wn-mask').classList.remove('hidden');
+        $('wn-sheet').classList.remove('hidden');
+      }).catch(() => { /* 拿不到更新清单则不弹 */ });
+  }
+
   function otaPoll() {
     fetch(apiBase() + '/api/ota/state').then(apiJson).then(j => {
       const stage = j.stage || '';
@@ -1199,6 +1254,12 @@
         stop();
         if (remotePage) otaStatus('飞牛端更新完成（' + (j.version || '') + '），NAS 网页端刷新后生效');
         else {
+          // 记录本次升级区间（from=更新前版本 → to=新版本），刷新后弹 What's new 区间内容
+          try {
+            sessionStorage.setItem('xj_whatsnew', JSON.stringify({
+              from: (j.verify && j.verify.from) || '', to: j.version || ''
+            }));
+          } catch (e) { /* 忽略 */ }
           otaStatus('更新完成（' + (j.version || '') + '），正在刷新…');
           setTimeout(() => location.reload(true), 1200); // 换包完成，整页强刷拿新资源
         }
@@ -1425,6 +1486,13 @@
   // ---------- 初始化 ----------
   function init() {
     document.querySelectorAll('.ver-num').forEach(el => { el.textContent = XJ.VERSION; });
+    // NAS 网页主页徽标以 www/version.txt 为准（版本统一真源；APK/file:// 读不到保留兜底值）
+    fetch('version.txt?t=' + Date.now()).then(r => r.ok ? r.text() : Promise.reject(new Error('no file')))
+      .then(t => {
+        const v = (t || '').trim();
+        if (!v) return;
+        document.querySelectorAll('.ver-num').forEach(el => { el.textContent = v; });
+      }).catch(() => { /* APK 内无此文件，保留 XJ.VERSION */ });
     renderDate();
     renderAlmanac();
     renderWeather();
@@ -1438,6 +1506,9 @@
     initCdRange();      // 倒计时卡片范围下拉（与设置弹层同键同步）
     $('alm-mask').addEventListener('click', closeAlmSheet);
     $('alm-close').addEventListener('click', closeAlmSheet);
+    $('wn-mask').addEventListener('click', closeWhatsnew); // What's new 区间弹层
+    $('wn-close').addEventListener('click', closeWhatsnew);
+    showWhatsnewAfterUpdate(); // OTA 刷新后弹「本次更新内容」
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
     // 远端失联/恢复提示（2027-01-01 需求①）：sync.js 状态机广播，这里只做文案；
     // 失联期间分区数据不动，用户看到的是本地数据 + 明确提示，而不是空白列表
