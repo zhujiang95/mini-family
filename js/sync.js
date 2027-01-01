@@ -5,7 +5,10 @@
 // XJ.getServer()（xj_server），模块内不再各自配置。
 // 分区命名约定：cal.*（时光日历）/ tree.*（小家族）/ 后续 <前缀>.*，防止互相覆盖。
 window.XJSync = {
-  state: { on: false, last: {}, pushTimer: null },
+  // conn 连接状态机（2027-01-01 需求①）：'na'=本地模式（未配置地址，不统计）
+  // /'on'=远端已连 /'off'=远端失联（连续≥2次 poll 失败后广播 xjsyncoffline，
+  // 恢复成功广播 xjsynconline）。失联期间不动任何分区数据：本地数据原样保留。
+  state: { on: false, last: {}, pushTimer: null, conn: 'na', fails: 0 },
   parts: {},      // 分区注册表：name -> { read, write, isDirty, setDirty, isEmpty, merge? }（merge：冲突并集合并，见 poll）
   onChange: null, // 任一分区被远端更新后的回调（各页面自行指向刷新函数）
 
@@ -96,6 +99,11 @@ window.XJSync = {
       .then(remote => {
         if (remote.app && remote.app !== XJ.APP) return; // 不是小家庭的数据服务
         this.state.on = true;
+        this.state.fails = 0;
+        if (this.state.conn !== 'on') {
+          this.state.conn = 'on';
+          window.dispatchEvent(new Event('xjsynconline'));
+        }
         const sections = remote.sections || {};
         let needPush = false;
         let changed = false;
@@ -136,7 +144,19 @@ window.XJSync = {
         if (needPush) this.push();
         if (changed && this.onChange) this.onChange();
       })
-      .catch(() => { /* 无服务端或网络异常：保持本地模式，等待下个周期 */ });
+      .catch(() => {
+        // 远端模式连续失败 → 广播离线（2027-01-01 需求①）：页面据此区分提示
+        // 「远端不可用，当前使用本地数据」；本地模式（未配置地址）静默，不误报。
+        // 此处不动分区数据：列表/条目保持本地原样，绝不因远端失联清空。
+        let base = '';
+        try { base = (XJ.getServer() || '').trim(); } catch (e2) { /* 忽略 */ }
+        if (!base) return;
+        this.state.fails++;
+        if (this.state.fails >= 2 && this.state.conn !== 'off') {
+          this.state.conn = 'off';
+          window.dispatchEvent(new Event('xjsyncoffline'));
+        }
+      });
   },
 
   // 只推送 dirty 分区；服务器为各分区分配新 seq 后返回
@@ -160,6 +180,11 @@ window.XJSync = {
     }).then(res => {
       if (!res || !res.ok) throw new Error('bad response');
       this.state.on = true;
+      this.state.fails = 0;
+      if (this.state.conn !== 'on') {
+        this.state.conn = 'on';
+        window.dispatchEvent(new Event('xjsynconline'));
+      }
       for (const name of names) {
         if (res.seqs && res.seqs[name]) this.state.last[name] = res.seqs[name];
         this.parts[name].setDirty(false);

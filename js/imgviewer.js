@@ -2,6 +2,8 @@
 // 全模块图片点击放大预览的唯一实现，禁止各模块再自建 lightbox。
 // v1.0.0（2026-12-31）：全屏预览 + 序号 + 左右切换 + 缩放拖动 + 元数据/备注 +
 //   加载失败重试 + 保存 + 手势（双指缩放/拖动/双击/下滑关闭）+ 桌面（滚轮/键盘/ESC）。
+// v1.0.1（2027-01-01）：放大预览 NAS 直链加载失败时自动回退本地 blob（多端图片展示修复），
+//   仍失败才显示失败框；配合 fileservice v1.1.2「relPath 即 NAS 直链优先」。
 // 用法：XJImgViewer.open(items, startIndex)
 //   items: [{ meta|url|dataUrl, name, ts, size, note, category }]
 //     · meta    = XJFiles 元数据对象（经 XJFiles.url() 取原图，NAS 失败自动回退本地 blob）
@@ -10,7 +12,7 @@
 //     · name/ts/size/note/category 选填，信息栏按可用项展示，缺省隐藏。
 //   返回 false 表示无可预览项；单张也支持（隐藏切换）。
 //   不改动页面 DOM/表单/滚动位置；关闭后原样恢复。样式由本组件自注入。
-// 模块引入：<script src="../../js/imgviewer.js?v=1.0.0"></script>（无依赖，可独立加载）。
+// 模块引入：<script src="../../js/imgviewer.js?v=1.0.1"></script>（无依赖，可独立加载）。
 window.XJImgViewer = (function () {
   'use strict';
 
@@ -85,6 +87,11 @@ window.XJImgViewer = (function () {
     elToast.classList.add('on');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { elToast.classList.remove('on'); }, 2200);
+  }
+  function loadFail() {
+    elLoad.classList.remove('on');
+    elFailMsg.textContent = '图片加载失败（文件失效、格式不支持或网络/本地读取异常）';
+    elFail.classList.add('on');
   }
 
   // ---------- DOM ----------
@@ -206,9 +213,18 @@ window.XJImgViewer = (function () {
         img.classList.add('fade-in');
       };
       img.onerror = function () {
-        elLoad.classList.remove('on');
-        elFailMsg.textContent = '图片加载失败（文件失效、格式不支持或网络/本地读取异常）';
-        elFail.classList.add('on');
+        // NAS 直链失败（未上传完成/离线/文件失效）→ 回退本地 blob（v1.0.1 多端展示修复），
+        // 仍失败才显示失败框；meta.id 在本机 IndexedDB 无副本时 catch 落失败框
+        var cur = items[idx];
+        if (cur === it && it.meta && it.meta.id && window.XJFiles && XJFiles.localUrl) {
+          XJFiles.localUrl(it.meta.id).then(function (u) {
+            if (!opened || items[idx] !== it) return;
+            img.onerror = function () { loadFail(); };
+            img.src = u;
+          }).catch(loadFail);
+          return;
+        }
+        loadFail();
       };
       img.src = u;
     });
@@ -458,6 +474,6 @@ window.XJImgViewer = (function () {
     open: open,
     close: close,
     isOpen: isOpen,
-    v: '1.0.0'
+    v: '1.0.1'
   };
 })();

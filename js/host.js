@@ -9,8 +9,10 @@ window.XJ = {
   CD_WINDOW_KEY: 'xj_cd_window', // 倒计时显示窗口（天）：30/60/90/180/365，0 = 全部
   THEME_KEY: 'xj_theme',   // 外观主题（auto/light/dark），js/theme.js 消费
 
-  // 出厂默认数据中心地址（用户家里的飞牛 NAS）；用户在设置里改过/清空后以用户为准
-  DEFAULT_SERVER: 'http://192.168.1.83:8090',
+  // 出厂默认数据中心地址：空 = 本地模式（2027-01-01 需求①：默认不连远端，用户在设置里
+  // 主动填写 NAS 地址（如 http://192.168.1.83:8090）后才尝试远端连接；已显式配置过的
+  // 用户不受影响，旧数据天然兼容，无需迁移）。与 MainActivity.DEFAULT_SERVER 保持一致
+  DEFAULT_SERVER: '',
 
   // 统一数据中心天气/数据端口见 doc/小家庭APP整合方案.md（server.py 统一版 8090）
   modules: [
@@ -43,10 +45,12 @@ window.XJ = {
   ],
 
   getServer() {
+    // 未配置/显式空串一律返回 ''（本地模式）：模块读本地数据、文件走 IndexedDB、
+    // 天气直连外网；只有用户主动填写地址后才返回远端地址（2027-01-01 需求①）
     try {
       const v = localStorage.getItem(this.SERVER_KEY);
-      if (v === null) return this.DEFAULT_SERVER; // 从未配置过 → 出厂默认
-      return v.trim(); // 用户显式存的值（含空串 = 本机模式）优先
+      if (v === null) return this.DEFAULT_SERVER;
+      return v.trim();
     } catch (e) { return this.DEFAULT_SERVER; }
   },
 
@@ -54,6 +58,8 @@ window.XJ = {
     addr = (addr || '').trim().replace(/\/+$/, '');
     if (addr && !/^https?:\/\//i.test(addr)) addr = 'http://' + addr;
     try { localStorage.setItem(this.SERVER_KEY, addr); } catch (e) { /* 忽略 */ }
+    // 广播变更：sync/fileservice/weather 等消费方监听后立即按新模式重算（本地模式↔远端模式）
+    window.dispatchEvent(new Event('xjserverchange'));
   },
 
   getCity() {

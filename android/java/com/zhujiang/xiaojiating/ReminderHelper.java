@@ -44,8 +44,9 @@ public final class ReminderHelper {
      * 经 AndroidBridge.reminderLog() 供「我的」页查看——旧版只进 logcat，用户侧无从排查
      * 「到底注册没注册、触发没触发」。写失败仅 logcat，绝不影响提醒主链路。 */
     /** type: set 全量下发 / reg 已注册 / skip 过期跳过 / fire 到点触发 /
-     *  ok 通知已发 / fail 失败（info=原因）/ cancel 撤销（info=条数） */
-    private static void logEvent(Context ctx, String type, String id, long at, String info) {
+     *  ok 通知已发 / fail 失败（info=原因）/ cancel 撤销（info=条数）
+     *  public（2027-01-01）：ReminderReceiver 的 fire 事件也经此记录 */
+    public static void logEvent(Context ctx, String type, String id, long at, String info) {
         synchronized (LOG_LOCK) {
             FileOutputStream fo = null;
             try {

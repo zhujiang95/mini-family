@@ -55,8 +55,9 @@ import java.util.HashSet;
  */
 public class MainActivity extends Activity {
 
-    /** 出厂默认数据中心地址（与 js/host.js DEFAULT_SERVER 保持一致） */
-    private static final String DEFAULT_SERVER = "http://192.168.1.83:8090";
+    /** 出厂默认数据中心地址（与 js/host.js DEFAULT_SERVER 保持一致）：
+     *  空 = 本地模式（2027-01-01 需求①）——OTA 版本检查仅在用户配置数据中心后进行 */
+    private static final String DEFAULT_SERVER = "";
 
     private WebView webView;
     private boolean updateChecked = false; // 每次进程启动只检查一次
@@ -97,9 +98,29 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver themeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) refreshAllWidgets();
+            if (!Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) return;
+            refreshAllWidgets();   // 小组件按新主题重绘（req9.1 既有逻辑）
+            notifyJsSystemTheme(); // WebView 页面同步切主题（2027-01-01 需求④）
         }
     };
+
+    /** 系统深浅色变化 → 通知当前页面重算主题（2027-01-01 暗夜跟随系统修复）。
+     *  Android WebView 内核对 prefers-color-scheme 支持不完整/不实时（旧内核与
+     *  国产 ROM 常见），theme.js 的 matchMedia 监听收不到系统切换——由原生广播桥接：
+     *  页面侧 XJTheme.onSystemTheme() 在 auto 模式下经 AndroidBridge.systemDark()
+     *  拿真实系统状态后重算 data-theme；手动 light/dark 不受影响。 */
+    private void notifyJsSystemTheme() {
+        MainActivity act = instance;
+        if (act == null || act.webView == null || !act.pageReady) return;
+        act.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null || !pageReady) return; // 窗口期销毁兜底
+                webView.evaluateJavascript(
+                        "window.XJTheme && XJTheme.onSystemTheme && XJTheme.onSystemTheme()", null);
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -280,7 +301,8 @@ public class MainActivity extends Activity {
 
     /**
      * 解析 evaluateJavascript 的返回值：
-     * "null" = 从未配置过 → 用出厂默认；"" = 显式清空（本机模式）→ 返回 null 不检查更新。
+     * "null" = 从未配置过 → 用出厂默认（2027-01-01 起出厂默认为空 = 本地模式不检查更新）；
+     * "" = 显式清空（本地模式）→ 返回 null 不检查更新。
      */
     private String resolveServer(String raw) {
         if (raw == null) return DEFAULT_SERVER;
@@ -684,6 +706,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String reminderLog() {
             return ReminderHelper.readLog(MainActivity.this);
+        }
+
+        /** 系统当前是否深色模式（2027-01-01 暗夜跟随系统修复）：读 uiMode NIGHT_MASK，
+         *  不依赖 WebView 内核的 prefers-color-scheme（部分内核不实时更新导致跟随失效）。
+         *  theme.js 在 auto 模式下经此拿真实系统状态计算 data-theme。 */
+        @JavascriptInterface
+        public boolean systemDark() {
+            int mask = getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return mask == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         }
 
         /** 打开系统通知设置页（通知权限被拒后，提醒设置页引导入口；不主动反复弹窗） */

@@ -654,6 +654,11 @@
     // 原实现测试前就把候选地址写进 localStorage，测试返回前的窗口内（最长数秒）15s 轮询 /
     // focus / 防抖推送会用「未验证的新地址」拉镜像数据甚至把本地脏分区推到错误服务器
     // （输错成别家 NAS 时家当账号密码字段会明文推出去）；只有「保存」才持久化
+    if (!$('inp-server').value.trim()) {
+      // 空值 = 本地模式（2027-01-01 需求①）：不发请求直接说明，避免对 '/' 发起无意义 fetch
+      $('test-result').textContent = '本地模式：未填写地址，数据仅保存在本机';
+      return;
+    }
     $('test-result').textContent = '测试中…';
     XJSync.test($('inp-server').value).then(r => {
       $('test-result').textContent = r.ok ? '连接成功' : '失败：' + r.err;
@@ -1434,6 +1439,10 @@
     $('alm-mask').addEventListener('click', closeAlmSheet);
     $('alm-close').addEventListener('click', closeAlmSheet);
     XJSync.onChange = refreshAll;  // 镜像分区拉到远端更新 → 刷新角标/倒计时
+    // 远端失联/恢复提示（2027-01-01 需求①）：sync.js 状态机广播，这里只做文案；
+    // 失联期间分区数据不动，用户看到的是本地数据 + 明确提示，而不是空白列表
+    window.addEventListener('xjsyncoffline', () => toast('远端服务不可用，当前使用本地数据'));
+    window.addEventListener('xjsynconline', () => toast('数据中心已恢复连接'));
     XJSync.init();                 // 主页也轮询：未打开过模块的设备同样有数据
     $('btn-settings').addEventListener('click', openSettings);
     $('btn-theme').addEventListener('click', cycleTheme); // 页头外观按钮（深浅色快捷循环）
