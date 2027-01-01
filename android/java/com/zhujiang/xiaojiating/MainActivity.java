@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
                 view.evaluateJavascript("localStorage.getItem('xj_server')",
                         v -> {
                             String base = resolveServer(v);
-                            checkUpdate(base);           // 有新版弹提示（区间过滤更新内容）
+                            checkUpdate(base, false);    // 有新版弹提示（区间过滤更新内容）
                             showWhatsnewIfUpdated(base); // 升级安装后一次性弹「本次更新内容」
                         });
             }
@@ -322,25 +322,49 @@ public class MainActivity extends Activity {
         return s.isEmpty() ? null : s;
     }
 
-    /** 后台拉取 version.json，比对版本号；有新版且未被用户跳过则弹窗询问 */
-    private void checkUpdate(final String base) {
+    /**
+     * 后台拉取版本信息，比对版本号；有新版且未被用户跳过则弹窗询问（manual=手动检测：
+     * 忽略「下次再说」跳过值，无新版/失败要 toast 反馈结果）。
+     * v2.6.4 双链隔离：优先 NAS 代理新链 /api/apkota/check（server.py 转发 GitHub Release
+     * 的 app-version.json 与 latest.apk——旧链 version.json 由 build-fpk 从 NAS 内嵌 APK
+     * 生成，版本 lockstep 于已装 fpk，永远拿不到更新的包，本需求根因）；新链不可达
+     * （老版 server.py 无该端点/网络失败）自动回退旧链，原行为不变。
+     * 飞牛 fpk 的 Web OTA（/api/ota/*）与本链完全独立，不受影响。
+     */
+    private void checkUpdate(final String base, final boolean manual) {
         if (base == null || base.isEmpty()) return;
         new Thread(() -> {
             try {
-                JSONObject j = new JSONObject(httpGet(base + "/version.json"));
+                JSONObject j = null;
+                try { // 新链：NAS 代理 GitHub Release 最新包（apkUrl 已被服务端改写为 /api/apkota/latest.apk）
+                    JSONObject n = new JSONObject(httpGet(base + "/api/apkota/check"));
+                    if (n.optInt("versionCode", 0) > 0
+                            && !n.optString("apkUrl", "").isEmpty()
+                            && !n.optString("versionName", "").isEmpty()) j = n;
+                } catch (Exception ignore) { /* 新链不可用 → 回退旧链 */ }
+                if (j == null) j = new JSONObject(httpGet(base + "/version.json"));
                 int code = j.optInt("versionCode", 0);
                 String name = j.optString("versionName", "");
                 String apkUrl = j.optString("apkUrl", "");
                 String whatsnew = j.optString("whatsnew", "").trim();
                 if (code <= 0 || apkUrl.isEmpty() || name.isEmpty()) return;
                 PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-                if (code <= pi.versionCode) return; // 已是最新
-                if (code <= getSharedPreferences("ota", MODE_PRIVATE).getInt("skip", 0)) return; // 用户跳过过
+                if (code <= pi.versionCode) {
+                    if (manual) {
+                        final String cur = pi.versionName;
+                        runOnUiThread(() -> toast("已是最新版本 v" + cur));
+                    }
+                    return;
+                }
+                if (!manual && code <= getSharedPreferences("ota", MODE_PRIVATE).getInt("skip", 0)) return; // 用户跳过过
                 final String cur = pi.versionName;
+                // 下载 URL：新链 apkUrl 为绝对路径 /api/apkota/latest.apk（NAS 代理），
+                // 旧链为 apk/xxx 相对路径（NAS www 内嵌包）——两种都锚定同一 base
+                final String dl = apkUrl.startsWith("/") ? base + apkUrl : base + "/" + apkUrl;
                 runOnUiThread(() -> {
                     AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
                             .setTitle("发现新版本 " + name)
-                            .setPositiveButton("立即更新", (d, w) -> downloadApk(base + "/" + apkUrl, code))
+                            .setPositiveButton("立即更新", (d, w) -> downloadApk(dl, code))
                             .setNegativeButton("下次再说", (d, w) ->
                                     getSharedPreferences("ota", MODE_PRIVATE)
                                             .edit().putInt("skip", code).apply());
@@ -371,7 +395,10 @@ public class MainActivity extends Activity {
                     b.show();
                 });
             } catch (Exception e) {
-                // 静默：无网络 / NAS 未就绪 / 无新版，不打扰正常使用
+                if (manual) {
+                    runOnUiThread(() -> toast("检测更新失败：" + e.getMessage()));
+                }
+                // 自动检测静默：无网络 / NAS 未就绪 / 无新版，不打扰正常使用
             }
         }).start();
     }
@@ -396,9 +423,27 @@ public class MainActivity extends Activity {
         act.runOnUiThread(() -> {
             if (updateChecked) return; // 本进程已自动检测过（onPageFinished 或本桥先到）
             updateChecked = true;
-            act.checkUpdate(b);           // 静默检测：无新版不弹窗，有新版弹提示
+            act.checkUpdate(b, false);           // 静默检测：无新版不弹窗，有新版弹提示
             act.showWhatsnewIfUpdated(b); // 升级安装后一次性弹「本次更新内容」（规则不变）
         });
+    }
+
+    /**
+     * 手动检测 App 更新（2027-01-02 v2.6.4，主页「版本更新」设置页按钮调用）：
+     * 不受每进程一次闸门与「下次再说」跳过限制——用户主动点检测必须给结果；
+     * 无新版 toast「已是最新版本」，有新版走 checkUpdate 同款弹窗，失败 toast 原因。
+     * NAS 网页端无桥（AndroidBridge 缺失）由 JS 侧提示，不走到这里。
+     */
+    @JavascriptInterface
+    public void appCheckUpdateManual(final String base) {
+        final MainActivity act = instance;
+        if (act == null) return;
+        final String b = base == null ? null : base.trim().replaceAll("/+$", "");
+        if (b == null || b.isEmpty()) {
+            act.runOnUiThread(() -> toast("本地模式不检测更新，请先配置数据中心"));
+            return;
+        }
+        act.checkUpdate(b, true);
     }
 
     // ===== 版本统一 & What's new 区间弹窗（2027-01-01 v2.6.0）=====

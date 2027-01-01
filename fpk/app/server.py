@@ -491,6 +491,63 @@ def ota_check(trigger='manual'):
     return info
 
 
+# ---------- 手机 App OTA 新链（2027-01-02 v2.6.4）：GitHub Release 最新 App 包的 NAS 代理 ----------
+# 背景：旧链 App 读 NAS www/version.json（build-fpk 从构建时内嵌 APK 生成，版本永远=NAS 已装
+# fpk，lockstep）——GitHub Release 上更新的 App 包对手机不可见。新链由 NAS 服务端代理 Release
+# 固定资产（多源候选：proxy 镜像 → 直连，与 fpk 链共用 _gh_candidates）：
+#   /api/apkota/check       → releases/latest/download/app-version.json（publish-release.ps1 上传，
+#                             App schema 与旧链一致：versionCode/versionName/apkUrl/whatsnew*）
+#   /api/apkota/latest.apk  → releases/latest/download/mini-family-latest.apk 流式转发
+# 飞牛 fpk 的 Web OTA（/api/ota/*）完全独立，不共用任何检查/下载状态；App 端新链失败自动回退旧链。
+
+def apkota_check():
+    """拉 Release 最新 app-version.json 并把 apkUrl 改写为 NAS 代理端点。失败抛 OTAError。"""
+    cfg = ota_cfg()
+    url = 'https://github.com/%s/releases/latest/download/app-version.json' % cfg['repo']
+    j = _ota_fetch_json_any(cfg, url, 'App 版本信息 app-version.json')
+    if not isinstance(j, dict) or not j.get('versionCode') or not j.get('versionName'):
+        raise OTAError('app-version.json 内容不完整（缺 versionCode/versionName）', 'manifest_bad')
+    j['apkUrl'] = '/api/apkota/latest.apk'  # 手机端拼 base 后从 NAS 中转下载（GitHub 直连不通也能装）
+    j['ok'] = True
+    ota_log('apkota: check ok code=%s name=%s' % (j.get('versionCode'), j.get('versionName')))
+    return j
+
+
+def apkota_stream_to(handler):
+    """把 Release 最新 APK 字节流转发给客户端（透传 Content-Length 供手机端下载进度条）。
+    重试只允许发生在响应头发出之前；转发中途异常（客户端断开等）直接上抛。"""
+    cfg = ota_cfg()
+    url = 'https://github.com/%s/releases/latest/download/mini-family-latest.apk' % cfg['repo']
+    last = None
+    for label, u in _gh_candidates(cfg, url):
+        sent_head = False
+        try:
+            req = urllib.request.Request(u, headers=UA_OTA)
+            with urllib.request.urlopen(req, timeout=60) as r:
+                if r.status != 200:
+                    raise OTAError('HTTP %s' % r.status, 'http_%s' % r.status)
+                total = r.headers.get('Content-Length')
+                handler.send_response(200)
+                handler.send_header('Content-Type', 'application/vnd.android.package-archive')
+                if total:
+                    handler.send_header('Content-Length', total)
+                handler.end_headers()
+                sent_head = True
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    handler.wfile.write(chunk)
+            ota_log('apkota: apk streamed via %s (%s bytes)' % (label, total or '?'))
+            return
+        except Exception as e:
+            if sent_head:
+                raise  # 已向客户端输出，无法换源重试
+            last = e
+            ota_log('apkota: apk via %s fail %s' % (label, e), 'WARN')
+    raise OTAError('最新 APK 拉取失败：%s' % last, 'net')
+
+
 def _ota_check_disk(need, where):
     free = shutil.disk_usage(DATA_ROOT).free
     if free < need:
@@ -1970,6 +2027,21 @@ class Handler(SimpleHTTPRequestHandler):
                     and origin not in ('http://' + host, 'https://' + host):
                 return self.send_json(403, {'ok': False, 'err': '授权码仅限 NAS 同源页面查看'})
             return self.send_json(200, {'ok': True, 'token': ota_token()})
+        if path == '/api/apkota/check':
+            # 手机 App OTA 新链（v2.6.4）：GitHub Release 最新 App 包信息；失败 404 → App 回退旧链
+            try:
+                return self.send_json(200, apkota_check())
+            except OTAError as e:
+                ota_log('apkota: check fail code=%s %s' % (e.code, e), 'WARN')
+                return self.send_json(404, {'ok': False, 'err': str(e), 'code': e.code})
+        if path == '/api/apkota/latest.apk':
+            # 最新 APK 流式代理（App downloadApk 直吃；GitHub 直连不通时经 NAS 中转）
+            try:
+                apkota_stream_to(self)
+            except OTAError as e:
+                # 仅响应头未发出时才会到这里
+                return self.send_json(502, {'ok': False, 'err': str(e), 'code': e.code})
+            return None
         if path == '/api/weather':
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)

@@ -10,8 +10,9 @@
 //   quad:[{name,icon,color,on,n}x4] 四象限概览计数（含自定义象限名；color=标题色 hex、on=启用；
 //                              按 quadTitles.sort 排序映射 2×2 位置，四象限小组件同序）
 //   quadItems:{q0..q3:[{text,role}]≤6} 按象限分组的未完成待办（旧象限列表小组件，key=原始象限）
-//   wQuad4:{q0..q3:[{id,text,done,time}]≤50} 四象限 2×2 小组件（key=位置，同 quad 顺序；
-//                              time=「每天 今天 09:49-10:00」文案，无时间=''；按 xj_widget_cfg.quad 过滤）
+//   wQuad4:{q0..q3:[{id,text,done,time,ov}]≤50} 四象限 2×2 小组件（key=位置，同 quad 顺序；
+//                              time=「每天 今天 09:49-10:00」文案，无时间=''；ov=1 已过期未完成 →
+//                              时间行标红（2027-01-02 v2.6.4）；按 xj_widget_cfg.quad 过滤）
 //   wQuad4N:{q0..q3:n}         四象限 2×2 小组件各位置过滤后总数（供格头计数）
 //   todos:[{text,q,role}]≤6    待办速览（未完成，按当前角色偏好过滤）
 //   today:[{text,src}]≤4       时光日历今日未完成事项（旧字段，兼容旧小组件）
@@ -340,6 +341,19 @@
     else if (tmode === 'point' && st) parts.push(st);
     return parts.join(' ');
   }
+  // 过期标记（2027-01-02 v2.6.4）：与 memo-todo store.js MT.remindState 同口径（改判定两处同步）——
+  //   未完成 && due<今天=已过期；due=今天且有时间点且当前已过点也算（全天/无时刻按整天，当天不算）；
+  //   due>今天直接未过期（缺此短路会把未来条目的时刻与当前时刻比较而误判，自测 E 用例抓出）；
+  //   返回 1/0 供小组件时间行标红（Java 端读 ov，旧快照无该字段=不标红）
+  function overdueOf(it, today, now) {
+    var due = /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '';
+    if (!due || it.done) return 0;
+    if (due > today) return 0;
+    if (due < today) return 1;
+    if (it.tmode === 'allday' || !isTimeStr(it.st)) return 0;
+    return (pad2(now.getHours()) + ':' + pad2(now.getMinutes())) >= it.st ? 1 : 0;
+  }
+
   // 重复规则+锚定日文案（同 store.js MT.repAnchorText）：每周二 / 每月28日 / 每年12月28日；
   //   自定义或无 due 退回 repText 裸文案
   function repAnchorText(rep, due) {
@@ -511,7 +525,8 @@
       out['q' + pos] = rows.slice(0, 50).map(function (it) {
         return {
           id: String(it.id || ''), text: it.text, done: !!it.done,
-          time: cfg.showTime === false ? '' : fmtTimeLine(it, today)
+          time: cfg.showTime === false ? '' : fmtTimeLine(it, today),
+          ov: overdueOf(it, today, now || new Date()) // 过期标记 → 组件时间行标红（v2.6.4）
         };
       });
     });

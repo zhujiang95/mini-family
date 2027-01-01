@@ -1305,6 +1305,19 @@
     if (bl) bl.addEventListener('click', otaLogView);
     const bd = $('btn-apk-dl');
     if (bd) bd.addEventListener('click', function () { apkEnsure(apkDownload); });
+    // 检测 App 更新（2027-01-02 v2.6.4）：APP 内走原生双链检测（优先 NAS 代理 GitHub 最新包，
+    // 回退 NAS 内嵌链），结果由原生弹窗/toast 反馈；NAS 网页端无桥，提示用下方下载按钮
+    const bc = $('btn-apk-check');
+    if (bc) bc.addEventListener('click', function () {
+      const b = (XJ.getServer() || '').trim().replace(/\/+$/, '');
+      if (window.AndroidBridge && AndroidBridge.appCheckUpdateManual) {
+        apkStatus('正在检测 App 更新…');
+        AndroidBridge.appCheckUpdateManual(b);
+        setTimeout(function () { apkStatus(''); }, 4000); // 原生 toast 弹出后清掉本行提示
+      } else {
+        apkStatus('网页端无检测桥：请点「下载 APK」手动获取最新安装包，或在手机 APP 内检测更新');
+      }
+    });
     // 自动更新策略：任一控件变更即保存（离散控件无连续输入，无需防抖；窗口输入框 change 触发）。
     // 2026-12-31 修复 B13：绑定不再嵌在策略状态行存在性判断里（状态行缺失时策略保存整体失效）
     ['ota-autock', 'ota-autoinst', 'ota-interval', 'ota-night'].forEach(id => {

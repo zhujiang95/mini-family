@@ -109,11 +109,16 @@ public class XjtQuad4WidgetService extends RemoteViewsService {
             }
             rv.setTextViewText(R.id.wq4_rt, title);
             rv.setTextColor(R.id.wq4_rt, done ? XjtWidgetUtil.colorSecondary(night) : XjtWidgetUtil.colorBody(night));
-            // 时间行（「每天 今天 09:49-10:00」，JS 生成；cfg 关闭或无时间为 gone）
+            // 时间行（「每天 今天 09:49-10:00」，JS 生成；cfg 关闭或无时间为 gone）。
+            // 过期标红（2027-01-02 v2.6.4）：快照行 ov=1（未完成且已过期，widget-data.js
+            // 与 MT.remindState 同口径）→ 红（亮 #C0392B / 暗 #FF8D7D，与页面 --due-overdue 一致）；
+            // 旧快照无 ov 字段 optBoolean 默认 false = 原灰色，JSON 兼容
             String time = e.optString("time", "");
+            boolean ov = e.optBoolean("ov", false) && !done;
             if (showTime && !time.isEmpty()) {
                 rv.setTextViewText(R.id.wq4_rm, time);
-                rv.setTextColor(R.id.wq4_rm, XjtWidgetUtil.colorSecondary(night));
+                rv.setTextColor(R.id.wq4_rm, ov ? (night ? 0xFFFF8D7D : 0xFFC0392B)
+                        : XjtWidgetUtil.colorSecondary(night));
                 rv.setViewVisibility(R.id.wq4_rm, View.VISIBLE);
             } else {
                 rv.setViewVisibility(R.id.wq4_rm, View.GONE);
