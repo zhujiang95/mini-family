@@ -198,9 +198,15 @@ public final class ReminderHelper {
     }
 
     /** 发通知（ReminderReceiver 调用）；点击 → MainActivity 深链直达条目详情（tid 非空时），
-     *  否则落四象限页。通知权限未授予时记录日志不发（静默失败是旧版「没提醒」的常见原因）。 */
+     *  否则落四象限页。通知权限未授予时记录日志不发（静默失败是旧版「没提醒」的常见原因）。
+     *  2027-01-01（v2.6.2）：title/body 兜底——通知必须携带事项内容，不允许空白通知
+     *  （title 空→用 body，body 空→用 title，都空→固定文案；Receiver 已兜底，此处防御其他调用路径）。 */
     public static void notifyItem(Context ctx, String id, String title, String body, String tid) {
         try {
+            if (title == null || title.trim().isEmpty()) {
+                title = (body != null && !body.trim().isEmpty()) ? body : "备忘提醒";
+            }
+            if (body == null || body.trim().isEmpty()) body = "到点提醒，点击查看";
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(
                     android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
