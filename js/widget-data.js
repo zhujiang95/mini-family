@@ -357,9 +357,81 @@
     else if (tmode === 'point' && st) parts.push(st);
     return parts.join(' ');
   }
-  // 过期标记（2027-01-02 v2.8.0 统一口径）：与 memo-todo store.js MT.remindState、Java XjtWidgetUtil.ovOf
-  // 三端同口径（改判定三处同步）——未完成 + 当前时间已超过提醒时间 = 过期：
-  //   · 有合法 due：due<今天=已过期；due=今天且非全天/有时刻且当前已过点=已过期；due>今天=未过期；
+  // 重复项本周期应到期日（v2.9.0，'YYYY-MM-DD'；无 rep 返回 due）：
+  // 与 memo-todo store.cycDue / Java XjtWidgetUtil.ovOf 三端同口径（改判定三处同步）：
+  //   每天/每 n 天=今天（n>1 推进到最近一个 ≤ 今天的发生日）；每周=本周该星期几（自定义 wk 多选取最近一个）；
+  //   每月=本月 due 的日（月末钳制）；每年=本年 due 的月日（2/29 平年钳制 2/28）；
+  //   自定义间隔 n>1（每 n 周/月/年）=推进到最近一个 ≤ 今天的发生日。
+  function cycDue(it, today) {
+    var rep = it && it.rep;
+    var due = /^\d{4}-\d{2}-\d{2}$/.test((it && it.due) || '') ? it.due : '';
+    if (!rep) return due;
+    var unit = '', n = 1, wk = null;
+    if (typeof rep === 'string') {
+      unit = rep;
+    } else if (rep && typeof rep === 'object') {
+      unit = ['day', 'week', 'month', 'year'].indexOf(rep.unit) >= 0 ? rep.unit : '';
+      n = Math.min(30, Math.max(1, parseInt(rep.n, 10) || 1));
+      if (Array.isArray(rep.wk)) wk = rep.wk.map(Number).filter(function (x) { return x >= 0 && x <= 6; });
+      if (wk && !wk.length) wk = null;
+    }
+    if (!unit) return due;
+    // 字符串规则 daily/weekly/monthly/yearly → 统一成单位，后面只按单位分支
+    if (unit === 'daily') unit = 'day';
+    else if (unit === 'weekly') unit = 'week';
+    else if (unit === 'monthly') unit = 'month';
+    else if (unit === 'yearly') unit = 'year';
+    var base = due || today;
+    var bm = +base.slice(5, 7), bd = +base.slice(8, 10);
+    var ty = +today.slice(0, 4), tm = +today.slice(5, 7);
+    function dim(y, m) { return new Date(y, m, 0).getDate(); }
+    function mk(y, m, d) { return y + '-' + pad2(m) + '-' + pad2(Math.min(d, dim(y, m))); }
+    function wdOf(s) { return new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)).getDay(); }
+    function shiftDays(s, days) {
+      var dt = new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + days);
+      return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+    }
+    // 单步推进（与 store.nextOccur 同规则：天/周按天推进，月/年按月末钳制）
+    function step(s) {
+      if (unit === 'day') return shiftDays(s, n);
+      if (unit === 'week') return shiftDays(s, 7 * n);
+      var months = unit === 'month' ? n : 12 * n;
+      var total = (+s.slice(0, 4)) * 12 + (+s.slice(5, 7) - 1) + months;
+      var ny = Math.floor(total / 12), nm = total % 12 + 1;
+      return mk(ny, nm, +s.slice(8, 10));
+    }
+    function lastOcc() {
+      var cur = base, next = '', guard = 0;
+      while (guard++ < 800) {
+        next = step(cur);
+        if (!next || next > today) break;
+        cur = next;
+      }
+      return cur;
+    }
+    if (unit === 'day') return n === 1 ? today : lastOcc();
+    if (unit === 'week') {
+      if (!wk && n > 1) return lastOcc();
+      var wks = wk || [wdOf(base)];
+      var mon = shiftDays(today, -((wdOf(today) + 6) % 7));
+      var pick = '', first = '';
+      for (var i = 0; i < 7; i++) {
+        var d0 = shiftDays(mon, i);
+        if (wks.indexOf(wdOf(d0)) < 0) continue;
+        if (!first) first = d0;
+        if (d0 <= today) pick = d0;
+      }
+      return pick || first || mon;
+    }
+    if (unit === 'month') return n === 1 ? mk(ty, tm, bd) : lastOcc();
+    if (unit === 'year') return n === 1 ? mk(ty, bm, bd) : lastOcc();
+    return due;
+  }
+
+  // 过期标记（v2.9.0 周期口径；v2.8.0 起三端统一）：与 memo-todo store.js MT.remindState、
+  // Java XjtWidgetUtil.ovOf 三端同口径（改判定三处同步）——未完成 + 当前时间已超过提醒时间 = 过期：
+  //   · 重复项先取「本周期应到期日」cycDue 再比较（每月 28 日的事项在 1~27 日不再整月标红）；
+  //   · 固定 due：due<今天=已过期；due=今天且非全天/有时刻且当前已过点=已过期；due>今天=未过期；
   //   · 无 due 但有时间信息（tmode/st/rep，如「每天 09:00」重复项、旧数据仅时刻项）：以「今天」为锚点，
   //     非全天且有时刻且已过点=已过期；全天/无时刻当天不判过期；完全无时间信息不判过期；
   //   返回 1/0（widgetQuad4 写快照时转布尔 true/false，兼容旧 Java optBoolean 只认布尔/字符串的坑）
@@ -368,10 +440,16 @@
     var due = /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '';
     var st = isTimeStr(it.st) ? it.st : '';
     var tmode = it.tmode || '';
-    if (!due) {
-      if (!tmode && !st && !it.rep) return 0; // 无任何时间信息
+    var hasRep = !!it.rep;
+    if (due && due > today) return 0; // 首日未到（含重复项起始日未到）
+    if (!due && !hasRep) {
+      if (!tmode && !st) return 0; // 无任何时间信息
       if (tmode === 'allday' || !st) return 0; // 全天/无时刻：当天不判过期
-      due = today; // 仅时间/重复项：锚点今天
+      due = today; // 仅时间/旧数据：锚点今天
+    }
+    if (hasRep) {
+      var cd = cycDue(it, today);
+      if (cd) due = cd; else if (!due) due = today;
     }
     if (due > today) return 0;
     if (due < today) return 1;
@@ -556,7 +634,11 @@
           // 时间推移后旧快照也能红对——⟳ 刷新/系统 update 时 APP 不在场无需重推快照
           due: /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '',
           st: isTimeStr(it.st) ? it.st : '',
-          tmode: it.tmode || ''
+          tmode: it.tmode || '',
+          // v2.9.0：重复项「本周期应到期日」（'' = 无重复规则/无法计算），Java ovOf 优先取它，
+          // 使小组件与页面对「每月/每周/每年循环」的过期判定完全一致（旧快照无该字段走旧逻辑）
+          ovDue: cycDue(it, today) || '',
+          rep: typeof it.rep === 'string' ? it.rep : ''
         };
       });
     });

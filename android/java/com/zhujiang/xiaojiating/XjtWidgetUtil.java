@@ -108,10 +108,12 @@ public final class XjtWidgetUtil {
     }
 
     /**
-     * 四象限行过期判定（v2.8.0 统一口径，与 memo-todo MT.remindState / widget-data.js overdueOf 同口径，改动三处同步）：
+     * 四象限行过期判定（v2.9.0 周期口径，与 memo-todo MT.remindState / widget-data.js overdueOf 同口径，改动三处同步）：
      * 调用方先判 done；判定标准：未完成 + 当前时间已超过提醒时间 = 过期。
-     * 快照行带原始字段 due/tmode/st 时现算——时间推移后旧快照也能红对
+     * 快照行带原始字段 due/tmode/st/ovDue 时现算——时间推移后旧快照也能红对
      * （⟳ 刷新/系统 30 分钟 update 重绘时 APP 可能不在场，静态 ov 布尔会过时）：
+     *   · ovDue（v2.9.0 新增，JS 端已按重复规则算出「本周期应到期日」）：优先用它替代 due，
+     *     这样「每月 28 日 / 每周二 / 每年」循环项在周期内未到该日时不会整月标红（旧快照无此字段走旧逻辑）；
      *   · 有合法 due：due&lt;今天=过期；due&gt;今天=未过期；当天：全天或无时刻=整天不红，否则当前 HH:MM ≥ st 即过期；
      *   · 无 due 但有时间信息（tmode/st，如「每天 09:00」重复项、旧数据仅时刻项）：锚点今天，
      *     非全天且有时刻且已过点=过期；全天/无时刻当天不红；
@@ -120,6 +122,8 @@ public final class XjtWidgetUtil {
      */
     public static boolean ovOf(JSONObject e) {
         String due = e.optString("due", "");
+        String ovDue = e.optString("ovDue", "");
+        if (ovDue.matches("\\d{4}-\\d{2}-\\d{2}")) due = ovDue; // 重复项：用本周期应到期日
         String tmode = e.optString("tmode", "");
         String st = e.optString("st", "");
         boolean stOk = st.matches("\\d{2}:\\d{2}");
