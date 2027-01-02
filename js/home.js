@@ -1305,10 +1305,12 @@
     if (bl) bl.addEventListener('click', otaLogView);
     const bd = $('btn-apk-dl');
     if (bd) bd.addEventListener('click', function () { apkEnsure(apkDownload); });
-    // 检测 App 更新（2027-01-02 v2.6.4）：APP 内走原生双链检测（优先 NAS 代理 GitHub 最新包，
-    // 回退 NAS 内嵌链），结果由原生弹窗/toast 反馈；NAS 网页端无桥，提示用下方下载按钮
-    const bc = $('btn-apk-check');
-    if (bc) bc.addEventListener('click', function () {
+    // 检测 App 更新（2027-01-02 v2.6.5）：APP 内走原生双链检测（优先 NAS 代理 GitHub 最新包，
+    // 回退 NAS 内嵌链），结果由原生弹窗/toast 反馈；NAS 网页端无桥，提示用下方下载按钮。
+    // ⚠️ v2.6.4 事故：此处变量名 bc 与上方 btn-ota-check 的 const bc 同作用域重复声明，
+    // SyntaxError 使整个 home.js 解析失败、首页模块宫格全挂——改用独立名并以此为鉴
+    const bcx = $('btn-apk-check');
+    if (bcx) bcx.addEventListener('click', function () {
       const b = (XJ.getServer() || '').trim().replace(/\/+$/, '');
       if (window.AndroidBridge && AndroidBridge.appCheckUpdateManual) {
         apkStatus('正在检测 App 更新…');

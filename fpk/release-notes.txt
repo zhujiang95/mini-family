@@ -1,3 +1,9 @@
+v2.6.5（NAS 端 / 手机 APK 更新）—— APK 2.6.5/vc53 —— 紧急修复 v2.6.4 首页模块宫格无法显示
+· 根因：v2.6.4 在更新设置页新增「检测 App 更新」按钮时，home.js 里用了 const bc，与同函数作用域内既有的 btn-ota-check 绑定变量 bc 重复声明——解析期 SyntaxError 使整个 home.js 拒绝执行，首页模块宫格、设置面板、天气等全部初始化失效（仅顶部小组件卡片由内联脚本渲染得以幸存），即用户报告的「更新后首页直接无法加载」
+· 修复：变量改独立名 bcx 并留注释警示；新增的 node --check 解析级语法校验已纳入自测流程（widget-data/host 同批验证）
+· 版本号升至 2.6.5/vc53 的原因：已 OTA 到 2.6.4(v52) 的设备按 versionCode 比对不会接受同号修复包，必须升号才能触达
+· 回归验证：真浏览器（NAS 模拟服务）首页 12 个模块宫格全渲染、设置面板正常开合、console 零错误；home.js/widget-data.js/host.js node --check 全过
+
 v2.6.4（NAS 端 / 手机 APK 更新）—— APK 2.6.4/vc52（memo-todo v1.6.8 + belonging-mgr v1.8.1 + health-center/contacts 巡检修复）—— 四象限小组件过期标红 + App 更新链路隔离修正 + 家当分类删除彻底修复
 · 四象限小组件过期标红（需求一④）：widget-data.js wQuad4 行新增 ov 字段（overdueOf 与 MT.remindState 同口径：done 优先、due<今天、due=今天且时刻已过；allday/无时刻当天不算；due>今天短路——自测用例抓出缺短路的未来条目误判）+ XjtQuad4WidgetService 时间行 ov&&!done 时 setTextColor 红（亮 #C0392B/暗 #FF8D7D 与页面 --due-overdue 一致）；旧快照无 ov 字段 optBoolean 默认 false=原灰，JSON 兼容。页面端（memo-todo v1.6.7 起 quadRowHtml overdue 红）经真浏览器实证已正确（红 #FF8D7D+已过期徽标+清单徽标红），本版仅数据链与小组件改动，memo-todo 仅引用缓存参数递增（v1.6.8）
 · App 更新链路隔离修正（需求二）：①根因——App checkUpdate 读 NAS www/version.json（build-fpk 从构建时内嵌 APK 生成，版本 lockstep 于 NAS 已装 fpk），GitHub Release 上更新的包对 App 不可见，「自动/手动检测都拿当前版本」；②新链隔离——server.py /api/apkota/check（多源拉 releases/latest/download/app-version.json 改写 apkUrl=/api/apkota/latest.apk，失败 404）+ /api/apkota/latest.apk（流式代理透传 Content-Length 供下载进度条，重试仅限响应头发出前）；MainActivity.checkUpdate 双链：优先新链（同 schema 同 比对/跳过/区间 弹窗逻辑），失败自动回退旧内嵌链（老 server.py 兼容）；③app-version.json 资产——publish-release.ps1 复制 www/version.json（App schema）改 apkUrl=mini-family-latest.apk 后上传（PS5 ConvertTo-Json 中文转 \uXXXX 转义 JSON 合法、UTF-8 无 BOM）；④手动检测——更新设置页新增「检测 App 更新」按钮→appCheckUpdateManual 桥（不受 updateChecked 闸门与 skip 跳过限制：无新版 toast「已是最新版本」、失败 toast 原因、有新版同款弹窗）；⑤飞牛 fpk 链（/api/ota/* Web OTA + btn-ota-check + www/version.json 内嵌链）零改动
