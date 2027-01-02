@@ -110,11 +110,12 @@ public class XjtQuad4WidgetService extends RemoteViewsService {
             rv.setTextViewText(R.id.wq4_rt, title);
             rv.setTextColor(R.id.wq4_rt, done ? XjtWidgetUtil.colorSecondary(night) : XjtWidgetUtil.colorBody(night));
             // 时间行（「每天 今天 09:49-10:00」，JS 生成；cfg 关闭或无时间为 gone）。
-            // 过期标红（2027-01-02 v2.6.4）：快照行 ov=1（未完成且已过期，widget-data.js
-            // 与 MT.remindState 同口径）→ 红（亮 #C0392B / 暗 #FF8D7D，与页面 --due-overdue 一致）；
-            // 旧快照无 ov 字段 optBoolean 默认 false = 原灰色，JSON 兼容
+            // 过期标红（2027-01-02 v2.6.4 快照 ov 字段；2027-01-03 v2.6.6 改 Java 现算）：
+            // 快照行带原始 due/tmode/st（widget-data.js v2.6.6 起）→ 每次重绘现算红字，
+            // 时间推移后旧快照也能红对（⟳ 刷新/系统 update 重绘时 APP 不在场也可）；
+            // 无原始字段回退快照 ov 布尔（旧版兼容）。红：亮 #C0392B / 暗 #FF8D7D，与页面 --due-overdue 一致
             String time = e.optString("time", "");
-            boolean ov = e.optBoolean("ov", false) && !done;
+            boolean ov = !done && XjtWidgetUtil.ovOf(e);
             if (showTime && !time.isEmpty()) {
                 rv.setTextViewText(R.id.wq4_rm, time);
                 rv.setTextColor(R.id.wq4_rm, ov ? (night ? 0xFFFF8D7D : 0xFFC0392B)

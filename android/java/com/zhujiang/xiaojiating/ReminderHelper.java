@@ -44,18 +44,30 @@ public final class ReminderHelper {
      * 经 AndroidBridge.reminderLog() 供「我的」页查看——旧版只进 logcat，用户侧无从排查
      * 「到底注册没注册、触发没触发」。写失败仅 logcat，绝不影响提醒主链路。 */
     /** type: set 全量下发 / reg 已注册 / skip 过期跳过 / fire 到点触发 /
-     *  ok 通知已发 / fail 失败（info=原因）/ cancel 撤销（info=条数）
+     *  ok 通知已发 / fail 失败（info=原因）/ cancel 撤销（info=原因）
      *  public（2027-01-01）：ReminderReceiver 的 fire 事件也经此记录 */
     public static void logEvent(Context ctx, String type, String id, long at, String info) {
+        logEvent(ctx, type, id, at, null, info);
+    }
+
+    /** v2.6.6 增埋点：日志自带事项内容（title），页面反查失败也有据可查；
+     *  at=预期触发时间（ms，reg/skip/fire 携带）。 */
+    public static void logEvent(Context ctx, String type, String id, long at, String title, String info) {
         synchronized (LOG_LOCK) {
             FileOutputStream fo = null;
             try {
-                JSONArray arr = new JSONArray(readFile(new File(ctx.getFilesDir(), LOG_FILE)));
+                // v2.6.6 修复「调度日志恒空」：日志文件不存在时 readFile 返回 null，
+                // 旧代码 new JSONArray((String)null) 抛异常被吞 → reminder_log.json
+                // 永远创建不出来 → 所有埋点（set/reg/skip/fire/ok/fail/cancel）全部静默失败。
+                // 与 readLog 同保护：null 视为空数组。
+                String s = readFile(new File(ctx.getFilesDir(), LOG_FILE));
+                JSONArray arr = (s == null) ? new JSONArray() : new JSONArray(s);
                 JSONObject o = new JSONObject();
                 o.put("t", type);
                 o.put("ts", System.currentTimeMillis());
                 if (id != null && !id.isEmpty()) o.put("id", id);
                 if (at > 0) o.put("at", at);
+                if (title != null && !title.isEmpty()) o.put("title", title);
                 if (info != null && !info.isEmpty()) o.put("info", info);
                 arr.put(o);
                 while (arr.length() > LOG_MAX) arr.remove(0);
@@ -128,6 +140,16 @@ public final class ReminderHelper {
                     cancelPosted(ctx, o);  // 撤通知栏已挂通知（事项删除/完成后通知同步消失）
                 }
             }
+            // v2.6.6 埋点补齐：新清单已不含的旧条目逐条记 cancel（此前只有 set 汇总的 cancel=N，
+            // 看不出具体撤了哪条提醒）
+            java.util.Set<String> newIds = new java.util.HashSet<>();
+            for (JSONObject o : list) newIds.add(o.optString("id", ""));
+            for (JSONObject o : old) {
+                String oid = o.optString("id", "");
+                if (oid.isEmpty() || !newIds.contains(oid)) {
+                    logEvent(ctx, "cancel", oid, 0, o.optString("title", ""), "removed");
+                }
+            }
             save(ctx, list);
             rescheduleAll(ctx);
             logEvent(ctx, "set", null, 0, "new=" + list.size() + ",cancel=" + old.size());
@@ -164,7 +186,7 @@ public final class ReminderHelper {
                 long ts = o.optLong("ts", 0);
                 if (ts <= System.currentTimeMillis()) {
                     skippedPast++; // 过去时间系统不排程，错过提醒由页面打开时补提示
-                    logEvent(ctx, "skip", o.optString("id", ""), ts, "past");
+                    logEvent(ctx, "skip", o.optString("id", ""), ts, o.optString("title", ""), "past");
                     continue;
                 }
                 Intent i = new Intent(ctx, ReminderReceiver.class);
@@ -172,13 +194,14 @@ public final class ReminderHelper {
                 i.putExtra("title", o.optString("title", "待办提醒"));
                 i.putExtra("body", o.optString("body", ""));
                 i.putExtra("tid", o.optString("iid", "")); // 通知点击直达条目详情
+                i.putExtra("at", ts); // 预期触发时间：fire 日志携带（v2.6.6 埋点）
                 PendingIntent pi = PendingIntent.getBroadcast(ctx, o.optString("id", "").hashCode(), i,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ts, pi);
                 else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ts, pi);
                 scheduled++;
                 logEvent(ctx, "reg", o.optString("id", ""), ts,
-                        exact ? "exact" : "inexact");
+                        o.optString("title", ""), exact ? "exact" : "inexact");
                 Log.i(TAG, "排程 " + o.optString("id", "") + " @ " + ts
                         + " (+" + ((ts - System.currentTimeMillis()) / 1000) + "s)");
             }
@@ -211,7 +234,7 @@ public final class ReminderHelper {
                     android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 Log.w(TAG, "通知未发送（通知权限未授予）: " + id + " " + title);
-                logEvent(ctx, "fail", id, 0, "no_permission");
+                logEvent(ctx, "fail", id, 0, title, "no_permission");
                 return;
             }
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -226,7 +249,7 @@ public final class ReminderHelper {
                 NotificationChannel cur = nm.getNotificationChannel(CHANNEL);
                 if (cur != null && cur.getImportance() == NotificationManager.IMPORTANCE_NONE) {
                     Log.w(TAG, "通知未发送（通知渠道已被关闭）: " + id);
-                    logEvent(ctx, "fail", id, 0, "channel_off");
+                    logEvent(ctx, "fail", id, 0, title, "channel_off");
                     return;
                 }
             }
@@ -247,11 +270,11 @@ public final class ReminderHelper {
                     .setAutoCancel(true);
             if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH);
             nm.notify(("n_" + id).hashCode(), b.build());
-            logEvent(ctx, "ok", id, 0, "");
+            logEvent(ctx, "ok", id, 0, title, "");
             Log.i(TAG, "通知已发出: " + id + " " + title + (tid == null || tid.isEmpty() ? "" : " (直达 " + tid + ")"));
         } catch (Exception e) {
             Log.w(TAG, "notifyItem failed", e);
-            logEvent(ctx, "fail", id, 0, "notify:" + e.getMessage());
+            logEvent(ctx, "fail", id, 0, title, "notify:" + e.getMessage());
         }
     }
 

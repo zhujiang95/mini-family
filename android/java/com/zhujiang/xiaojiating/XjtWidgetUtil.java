@@ -83,6 +83,44 @@ public final class XjtWidgetUtil {
     /** 强调色（＋/⚙ 等操作入口）：亮 #C05A3A / 暗 #E08A6A */
     public static int colorAccent(boolean night) { return night ? 0xFFE08A6A : 0xFFC05A3A; }
 
+    // ---------- 过期现算（v2.6.6）：刷新按钮/系统定时重绘时不再依赖 APP 重推快照 ----------
+
+    /** 今天 YYYY-MM-DD（本地时区） */
+    public static String todayStr() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return String.format("%04d-%02d-%02d", c.get(java.util.Calendar.YEAR),
+                c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH));
+    }
+
+    /** 当前 HH:MM（本地时区） */
+    public static String nowHHMM() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return String.format("%02d:%02d",
+                c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
+    }
+
+    /**
+     * 四象限行过期判定（v2.6.6，与 memo-todo MT.remindState / widget-data.js overdueOf 同口径，改动三处同步）：
+     * 调用方先判 done；快照行带原始字段 due/tmode/st 时现算——时间推移后旧快照也能红对
+     * （⟳ 刷新/系统 30 分钟 update 重绘时 APP 可能不在场，静态 ov 布尔会过时）：
+     * due&gt;今天=未过期；due&lt;今天=过期；当天：全天或无时刻=整天不红，否则当前 HH:MM ≥ st 即过期。
+     * 无原始字段（旧版快照）回退快照 ov 布尔，JSON 兼容。
+     */
+    public static boolean ovOf(JSONObject e) {
+        String due = e.optString("due", "");
+        if (due.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            String today = todayStr();
+            int c = due.compareTo(today);
+            if (c < 0) return true;
+            if (c > 0) return false;
+            if ("allday".equals(e.optString("tmode", ""))) return false;
+            String st = e.optString("st", "");
+            if (!st.matches("\\d{2}:\\d{2}")) return false;
+            return nowHHMM().compareTo(st) >= 0;
+        }
+        return e.optBoolean("ov", false);
+    }
+
     // ---------- cfg 读取：一律 opt*，缺失/越界兜底，绝不因缺字段崩溃 ----------
 
     /** 读 cfg.<section>.opacity（1 最透..4 不透明），缺失/越界回落 70% 档=3 */

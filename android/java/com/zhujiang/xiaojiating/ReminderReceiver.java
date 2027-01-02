@@ -21,8 +21,10 @@ public class ReminderReceiver extends BroadcastReceiver {
         Log.i("ReminderHelper", "提醒触发: " + id + " " + title);
         // 到点触发事件写入持久化调度日志（2027-01-01 补：v2.3.0 设计有、实现遗漏——
         // 此前日志只有 reg/ok/fail，看不出「闹钟到底响没响」：有 reg 无 fire/ok
-        // = 到点闹钟没触发，多为 ROM 电池策略拦截 AlarmManager）
-        ReminderHelper.logEvent(context, "fire", id, 0, title);
+        // = 到点闹钟没触发，多为 ROM 电池策略拦截 AlarmManager）。
+        // v2.6.6：fire 携带预期触发时间（rescheduleAll 排程时塞入 at extra）与事项内容
+        long at = intent.getLongExtra("at", 0L);
+        ReminderHelper.logEvent(context, "fire", id, at, title, "");
         ReminderHelper.notifyItem(context, id, title, body,
                 intent.getStringExtra("tid")); // 通知点击直达条目详情
     }

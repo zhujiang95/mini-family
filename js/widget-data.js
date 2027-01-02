@@ -10,9 +10,11 @@
 //   quad:[{name,icon,color,on,n}x4] 四象限概览计数（含自定义象限名；color=标题色 hex、on=启用；
 //                              按 quadTitles.sort 排序映射 2×2 位置，四象限小组件同序）
 //   quadItems:{q0..q3:[{text,role}]≤6} 按象限分组的未完成待办（旧象限列表小组件，key=原始象限）
-//   wQuad4:{q0..q3:[{id,text,done,time,ov}]≤50} 四象限 2×2 小组件（key=位置，同 quad 顺序；
+//   wQuad4:{q0..q3:[{id,text,done,time,ov,due,st,tmode}]≤50} 四象限 2×2 小组件（key=位置，同 quad 顺序；
 //                              time=「每天 今天 09:49-10:00」文案，无时间=''；ov=1 已过期未完成 →
-//                              时间行标红（2027-01-02 v2.6.4）；按 xj_widget_cfg.quad 过滤）
+//                              时间行标红（2027-01-02 v2.6.4）；due/st/tmode=原始字段（2027-01-03 v2.6.6 起
+//                              Java 端 XjtWidgetUtil.ovOf 每次重绘现算红字，旧快照也红得对，ov 保留兼容）；
+//                              按 xj_widget_cfg.quad 过滤）
 //   wQuad4N:{q0..q3:n}         四象限 2×2 小组件各位置过滤后总数（供格头计数）
 //   todos:[{text,q,role}]≤6    待办速览（未完成，按当前角色偏好过滤）
 //   today:[{text,src}]≤4       时光日历今日未完成事项（旧字段，兼容旧小组件）
@@ -131,13 +133,16 @@
     return (w && w.text) ? { icon: w.icon || '', text: w.text, temp: w.temp || '', city: w.city || '' } : null;
   }
 
-  // 下一次周年日期：阳历 MM-DD（今年/明年），农历 {m,d} 经 lunar.js 换算（与主页 home.js 同算法）
+  // 下一次周年日期：阳历（兼容 'YYYY-MM-DD' 与 'MM-DD'，取末两段月日；v2.6.6），
+  // 农历 {m,d} 经 lunar.js 换算（与主页 home.js 同算法）
   function nextAnniv(b, today) {
     var y = today.getFullYear();
     if (b.solar) {
-      var p = String(b.solar).split('-');
-      var t = new Date(y, (+p[0] || 1) - 1, +p[1] || 1);
-      if (t < today) t = new Date(y + 1, (+p[0] || 1) - 1, +p[1] || 1);
+      var pm = String(b.solar).split('-').map(Number);
+      if (pm.length < 2) return null;
+      var mo = pm[pm.length - 2], dy = pm[pm.length - 1];
+      var t = new Date(y, (mo || 1) - 1, dy || 1);
+      if (t < today) t = new Date(y + 1, (mo || 1) - 1, dy || 1);
       return t;
     }
     if (b.lunar && typeof Lunar !== 'undefined') {
@@ -212,7 +217,17 @@
         if (feb && !inFeb(t, febY)) return;
         var days = Math.round((stripD(t) - today) / 864e5);
         if (!feb && days > win) return;
-        push(days, icon, b.name, sub);
+        // 纪念日带基准年（'YYYY-MM-DD'，v2.6.6）→ sub 追加已满周年（今天视角，未到月日不进位）
+        var s2 = sub;
+        if (sub === '纪念日' && b.solar) {
+          var pp = String(b.solar).split('-').map(Number);
+          if (pp.length === 3 && pp[0] > 1900) {
+            var n = today.getFullYear() - pp[0];
+            if (today < new Date(today.getFullYear(), pp[1] - 1, pp[2])) n--;
+            if (n > 0) s2 = sub + '·' + n + '周年';
+          }
+        }
+        push(days, icon, b.name, s2);
       });
     }
     annivList('calendar-anniversary-v1', MIRROR_KEYS['cal.anniversary'], '❤️', '纪念日');
@@ -526,7 +541,12 @@
         return {
           id: String(it.id || ''), text: it.text, done: !!it.done,
           time: cfg.showTime === false ? '' : fmtTimeLine(it, today),
-          ov: overdueOf(it, today, now || new Date()) // 过期标记 → 组件时间行标红（v2.6.4）
+          ov: overdueOf(it, today, now || new Date()), // 过期标记（旧版 Java 直读）
+          // 原始时间字段（v2.6.6）：Java 端每次重绘现算 ov（XjtWidgetUtil.ovOf 与 overdueOf 同口径），
+          // 时间推移后旧快照也能红对——⟳ 刷新/系统 update 时 APP 不在场无需重推快照
+          due: /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '',
+          st: isTimeStr(it.st) ? it.st : '',
+          tmode: it.tmode || ''
         };
       });
     });
