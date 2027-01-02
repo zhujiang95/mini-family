@@ -72,9 +72,9 @@ public class MainActivity extends Activity {
 
     /**
      * 组件⟳局部刷新的页面侧数据更新（2026-12-31）：WebView 存活且页面就绪时，
-     * 复用页面既有 XJSync.poll()（远端对账落地 localStorage）+ XJWidget.push()（重建快照，
-     * 经 saveWidgetData → saveData 自动重绘组件）。进程不在/页面未就绪 → 静默跳过，
-     * 数据新鲜度由「打开 APP / 系统 30 分钟定时 / 数据变更推送」既有通道兜底。
+     * 复用页面既有 XJSync.poll()（远端对账落地 localStorage）+ XJWidget.pushNow()（立即重建快照，
+     * 不走 200ms 防抖——刷新广播返回/进程休眠时防抖定时器可能丢；经 saveWidgetData → saveData 自动重绘组件）。
+     * 进程不在/页面未就绪 → 静默跳过，数据新鲜度由「打开 APP / 系统 30 分钟定时 / 数据变更推送」既有通道兜底。
      * 只在 UI 线程注入这两行 JS，不 loadUrl 不 reload，正在输入的内容不受影响。
      */
     public static void postJsSync() {
@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
         act.runOnUiThread(() -> {
             if (act.webView == null || !act.pageReady) return; // 窗口期销毁兜底
             act.webView.evaluateJavascript(
-                    "window.XJSync && XJSync.poll();window.XJWidget && XJWidget.push()", null);
+                    "window.XJSync && XJSync.poll();window.XJWidget && (XJWidget.pushNow ? XJWidget.pushNow() : XJWidget.push())", null);
         });
     }
 
@@ -361,6 +361,7 @@ public class MainActivity extends Activity {
                 // 下载 URL：新链 apkUrl 为绝对路径 /api/apkota/latest.apk（NAS 代理），
                 // 旧链为 apk/xxx 相对路径（NAS www 内嵌包）——两种都锚定同一 base
                 final String dl = apkUrl.startsWith("/") ? base + apkUrl : base + "/" + apkUrl;
+                final JSONObject jj = j; // j 在 try 内被重赋值，非 effectively final：lambda 捕获副本
                 runOnUiThread(() -> {
                     AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this)
                             .setTitle("发现新版本 " + name)
@@ -371,7 +372,7 @@ public class MainActivity extends Activity {
                     // 区间过滤（2027-01-01 v2.6.0）：whatsnewList 按版本分段，只展示
                     // (cur → target] 区间内的更新内容（跨多版本按序全部展示）；
                     // 旧清单无 whatsnewList 时回退 legacy whatsnew 全文
-                    ArrayList<String[]> items = whatsnewInterval(parseWhatsnewList(j), cur, name);
+                    ArrayList<String[]> items = whatsnewInterval(parseWhatsnewList(jj), cur, name);
                     String body;
                     if (!items.isEmpty()) {
                         StringBuilder sb = new StringBuilder("当前 v").append(cur)
@@ -473,17 +474,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** version.json.whatsnewList → [{v,t}] 列表（v=版本号, t=该版更新说明）；缺字段返回空表 */
+    /** version.json.whatsnewList → [{v,t}] 列表（v=版本号, t=该版更新说明）；缺字段返回空表。
+     *  v2.8.0：版本号主键校验——非法 v（如旧版误写成日期的 2027-01-02）丢弃，同版本去重（一版本一条）。 */
     private static ArrayList<String[]> parseWhatsnewList(JSONObject j) {
         ArrayList<String[]> out = new ArrayList<>();
         JSONArray arr = j.optJSONArray("whatsnewList");
         if (arr == null) return out;
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < arr.length(); i++) {
             JSONObject it = arr.optJSONObject(i);
             if (it == null) continue;
             String v = it.optString("v", "").trim();
+            if (v.startsWith("v") || v.startsWith("V")) v = v.substring(1).trim();
             String t = it.optString("t", "").trim();
-            if (!v.isEmpty()) out.add(new String[]{v, t});
+            if (!v.matches("\\d+(?:\\.\\d+)+(?:-[0-9A-Za-z.]+)?")) continue; // 版本号主键，日期等非法值丢弃
+            if (!seen.add(v)) continue;
+            out.add(new String[]{v, t});
         }
         return out;
     }
@@ -916,6 +922,21 @@ public class MainActivity extends Activity {
             int mask = getResources().getConfiguration().uiMode
                     & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
             return mask == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+
+        /** 同步 APP 主题模式到原生（v2.8.0）：theme.js apply() 调用，写 xj_prefs/theme_mode，
+         *  供 XjtWidgetUtil.isNight 让桌面组件跟随 APP 内手动浅/深/跟随系统设置；
+         *  模式变化时刷新全部组件重绘配色（不变则跳过，避免每次页面加载重复刷新）。 */
+        @JavascriptInterface
+        public void setThemeMode(final String mode) {
+            final String m = ("light".equals(mode) || "dark".equals(mode)) ? mode : "auto";
+            final android.content.SharedPreferences sp = getSharedPreferences("xj_prefs", MODE_PRIVATE);
+            if (m.equals(sp.getString("theme_mode", ""))) return;
+            sp.edit().putString("theme_mode", m).apply();
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() { refreshAllWidgets(); }
+            });
         }
 
         /** 打开系统通知设置页（通知权限被拒后，提醒设置页引导入口；不主动反复弹窗） */

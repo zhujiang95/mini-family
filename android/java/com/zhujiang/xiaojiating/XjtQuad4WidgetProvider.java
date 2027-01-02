@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.widget.RemoteViews;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,7 +37,8 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
     /** 复选框桌面直完成/行标题进 APP 共用的自定义广播 action（onReceive 处理，不经 APP 界面） */
     public static final String ACTION_TOGGLE = "com.zhujiang.xiaojiating.action.WQ4_TOGGLE";
 
-    /** ⟳ 刷新按钮广播（2026-12-31）：组件内局部刷新，替代旧 openMain 拉起 APP 的行为 */
+    /** ⟳ 刷新按钮广播（v2.8.0 重做）：组件内局部刷新，替代旧 openMain 拉起 APP 的行为。
+     *  实际发送 action 为 ACTION_REFRESH + "." + appWidgetId（按实例定位，兼容无后缀的旧广播） */
     public static final String ACTION_REFRESH = "com.zhujiang.xiaojiating.action.WQ4_REFRESH";
 
     /** 按钮requestCode 序号：0=标题 2=＋ 3=⟳ 4=⚙（1 为 ⏰ 退役空位）；77=列表行广播 Template */
@@ -96,14 +98,24 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent); // APPWIDGET_UPDATE 等系统 action 交回默认处理
-        if (ACTION_REFRESH.equals(intent.getAction())) {
-            // ⟳ 局部刷新（2026-12-31）：不拉起 APP、不重载页面，桌面筛选/滚动/输入不受影响。
-            //   先触发页面侧远端对账+快照重建（WebView 存活时；复用 XJSync/XJWidget 既有方法，
-            //   数据到达后经 saveWidgetData 自动重绘），再立即按当前快照重绘一次作为即时反馈。
-            //   进程不在时仅重绘快照，数据新鲜度由「打开 APP 回放+推送 / 系统 30 分钟定时 /
-            //   数据变更推送」既有通道兜底。
+        String act = intent.getAction();
+        if (act != null && (ACTION_REFRESH.equals(act) || act.startsWith(ACTION_REFRESH + "."))) {
+            // ⟳ 局部刷新（v2.8.0 重做）：不拉起 APP、不打开新页面、不 reload WebView，只刷新被点组件：
+            //   1) 按 appWidgetId 定位实例，现读 widget_data.json（无内存缓存）重建视图并按当前
+            //      isNight 重绘主题（跟随 APP 手动浅/深/跟随系统设置），notifyAppWidgetViewDataChanged
+            //      强制四格 Factory 重读快照、按当前时间现算过期标红；
+            //   2) APP 存活且页面就绪时触发页面侧远端对账 + XJWidget.pushNow() 立即重建最新快照
+            //      （不防抖，避免广播返回/休眠丢定时器），快照到达后经 saveWidgetData 再自动重绘；
+            //   3) 进程不在时仅重绘快照（过期红/主题仍现算），数据新鲜度由「打开 APP / 系统定时 /
+            //      数据变更推送」既有通道兜底。
+            int id = intent.getIntExtra("appWidgetId", AppWidgetManager.INVALID_APPWIDGET_ID);
+            refreshInstance(context, id);
             MainActivity.postJsSync();
-            pushUpdate(context);
+            try {
+                Toast.makeText(context, "四象限已刷新", Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+                // 个别 ROM 后台 Toast 受限时静默：重绘反馈仍在，不影响刷新本身
+            }
             return;
         }
         if (!ACTION_TOGGLE.equals(intent.getAction())) return;
@@ -145,7 +157,25 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
         }
     }
 
-    /** 单实例刷新：重建视图 + 触发各格 ListView 重读快照 */
+    /**
+     * 刷新指定实例（v2.8.0 ⟳ 局部刷新）：id 有效且存在 → 只重建该实例；
+     * id 无效/已移除（旧广播无 extra）→ 回退刷新全部实例。不触碰其他页面/交互状态。
+     */
+    private static void refreshInstance(Context context, int appWidgetId) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(context, XjtQuad4WidgetProvider.class));
+        boolean hit = false;
+        for (int id : ids) {
+            if (id == appWidgetId) { hit = true; break; }
+        }
+        if (hit) {
+            pushOne(manager, context, appWidgetId);
+        } else {
+            for (int id : ids) pushOne(manager, context, id);
+        }
+    }
+
+    /** 单实例刷新：现读快照重建视图（含当前主题）+ 触发各格 ListView 重读快照（现算过期） */
     private static void pushOne(AppWidgetManager manager, Context context, int appWidgetId) {
         manager.updateAppWidget(appWidgetId, buildViews(context, appWidgetId, null));
         for (int lv : LV_IDS) {
@@ -161,10 +191,12 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    /** ⟳ 按钮：广播局部刷新（不进 APP）。requestCode 沿用按钮级序号，全应用唯一 */
-    static PendingIntent refreshPending(Context context, int requestCode) {
-        Intent i = new Intent(ACTION_REFRESH);
+    /** ⟳ 按钮：广播局部刷新（不进 APP）。按实例唯一 action + extra appWidgetId，requestCode 全应用唯一；
+     *  显式组件 + FLAG_UPDATE_CURRENT 保证主题切换/重绘后点击绑定不被旧 PendingIntent 覆盖 */
+    static PendingIntent refreshPending(Context context, int appWidgetId, int requestCode) {
+        Intent i = new Intent(ACTION_REFRESH + "." + appWidgetId);
         i.setComponent(new ComponentName(context, XjtQuad4WidgetProvider.class));
+        i.putExtra("appWidgetId", appWidgetId);
         return PendingIntent.getBroadcast(context, requestCode, i,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
@@ -192,7 +224,7 @@ public class XjtQuad4WidgetProvider extends AppWidgetProvider {
                 XjtWidgetUtil.MOD_MEMO, "wt=quad", XjtWidgetUtil.reqBtn(appWidgetId, BTN_TITLE)));
         views.setOnClickPendingIntent(R.id.wq4_add, openQuickAdd(context,
                 XjtWidgetUtil.reqBtn(appWidgetId, BTN_ADD)));
-        views.setOnClickPendingIntent(R.id.wq4_refresh, refreshPending(context,
+        views.setOnClickPendingIntent(R.id.wq4_refresh, refreshPending(context, appWidgetId,
                 XjtWidgetUtil.reqBtn(appWidgetId, BTN_REFRESH)));
         views.setOnClickPendingIntent(R.id.wq4_cfg, XjtWidgetUtil.openMain(context,
                 XjtWidgetUtil.MOD_MEMO, "wt=quadcfg", XjtWidgetUtil.reqBtn(appWidgetId, BTN_CFG)));

@@ -17,6 +17,8 @@ $env:JAVA_HOME = $JavaHome
 $env:PATH = "$JavaHome\bin;$env:PATH"
 
 New-Item -ItemType Directory -Force -Path "$Out\obj", "$Out\dex", $Dist | Out-Null
+# 清空旧 class/dex：javac 失败时旧 class 残留会打进 APK（v2.7.0 曾因 lambda 捕获非 final 变量编译失败却静默打包旧类）
+Get-ChildItem "$Out\obj", "$Out\dex" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # 1. Sync web assets into assets/www (host page + js/css + module sources)
 $Assets = Join-Path $Out 'assets\www'
@@ -57,7 +59,9 @@ New-Item -ItemType Directory -Force -Path "$Out\gen" | Out-Null
 $JavaSrc = (Get-ChildItem (Join-Path $Root 'java') -Recurse -Filter *.java).FullName
 Write-Host ("Compiling " + $JavaSrc.Count + " java sources...")
 javac --release 8 -parameters -encoding UTF-8 -classpath $AndroidJar -sourcepath "$Out\gen" -d "$Out\obj" $JavaSrc
+if ($LASTEXITCODE -ne 0) { throw "javac 编译失败（退出码 $LASTEXITCODE），中止构建" }
 & "$BT\d8.bat" --release --lib $AndroidJar --output "$Out\dex" (Get-ChildItem "$Out\obj" -Recurse -Filter *.class).FullName
+if ($LASTEXITCODE -ne 0) { throw "d8 dex 转换失败（退出码 $LASTEXITCODE），中止构建" }
 
 # 3. Package manifest + assets -> unsigned APK
 Write-Host "Packaging resources..."

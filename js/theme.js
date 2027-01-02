@@ -25,6 +25,10 @@
     var m = document.querySelector('meta[name="theme-color"]');
     if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.appendChild(m); }
     m.setAttribute('content', dark ? '#161311' : '#f6f4f0');
+    // 2027-01-02 v2.8.0：主题模式同步原生（供桌面小组件 isNight 跟随 APP 手动浅/深/跟随系统设置）
+    try {
+      if (window.AndroidBridge && AndroidBridge.setThemeMode) AndroidBridge.setThemeMode(mode());
+    } catch (e) { /* 桥异常忽略（网页端/NAS 端无桥） */ }
     syncBtn();
   }
   function setMode(m) {

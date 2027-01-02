@@ -224,7 +224,8 @@
           if (pp.length === 3 && pp[0] > 1900) {
             var n = today.getFullYear() - pp[0];
             if (today < new Date(today.getFullYear(), pp[1] - 1, pp[2])) n--;
-            if (n > 0) s2 = sub + '·' + n + '周年';
+            // v2.7.0 分隔符统一「｜」（与时光日历格子/弹窗/列表一致）
+            if (n > 0) s2 = sub + '｜' + n + '周年';
           }
         }
         push(days, icon, b.name, s2);
@@ -356,17 +357,26 @@
     else if (tmode === 'point' && st) parts.push(st);
     return parts.join(' ');
   }
-  // 过期标记（2027-01-02 v2.6.4）：与 memo-todo store.js MT.remindState 同口径（改判定两处同步）——
-  //   未完成 && due<今天=已过期；due=今天且有时间点且当前已过点也算（全天/无时刻按整天，当天不算）；
-  //   due>今天直接未过期（缺此短路会把未来条目的时刻与当前时刻比较而误判，自测 E 用例抓出）；
-  //   返回 1/0 供小组件时间行标红（Java 端读 ov，旧快照无该字段=不标红）
+  // 过期标记（2027-01-02 v2.8.0 统一口径）：与 memo-todo store.js MT.remindState、Java XjtWidgetUtil.ovOf
+  // 三端同口径（改判定三处同步）——未完成 + 当前时间已超过提醒时间 = 过期：
+  //   · 有合法 due：due<今天=已过期；due=今天且非全天/有时刻且当前已过点=已过期；due>今天=未过期；
+  //   · 无 due 但有时间信息（tmode/st/rep，如「每天 09:00」重复项、旧数据仅时刻项）：以「今天」为锚点，
+  //     非全天且有时刻且已过点=已过期；全天/无时刻当天不判过期；完全无时间信息不判过期；
+  //   返回 1/0（widgetQuad4 写快照时转布尔 true/false，兼容旧 Java optBoolean 只认布尔/字符串的坑）
   function overdueOf(it, today, now) {
+    if (!it || it.done) return 0;
     var due = /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '';
-    if (!due || it.done) return 0;
+    var st = isTimeStr(it.st) ? it.st : '';
+    var tmode = it.tmode || '';
+    if (!due) {
+      if (!tmode && !st && !it.rep) return 0; // 无任何时间信息
+      if (tmode === 'allday' || !st) return 0; // 全天/无时刻：当天不判过期
+      due = today; // 仅时间/重复项：锚点今天
+    }
     if (due > today) return 0;
     if (due < today) return 1;
-    if (it.tmode === 'allday' || !isTimeStr(it.st)) return 0;
-    return (pad2(now.getHours()) + ':' + pad2(now.getMinutes())) >= it.st ? 1 : 0;
+    if (tmode === 'allday' || !st) return 0;
+    return (pad2(now.getHours()) + ':' + pad2(now.getMinutes())) >= st ? 1 : 0;
   }
 
   // 重复规则+锚定日文案（同 store.js MT.repAnchorText）：每周二 / 每月28日 / 每年12月28日；
@@ -541,7 +551,7 @@
         return {
           id: String(it.id || ''), text: it.text, done: !!it.done,
           time: cfg.showTime === false ? '' : fmtTimeLine(it, today),
-          ov: overdueOf(it, today, now || new Date()), // 过期标记（旧版 Java 直读）
+          ov: overdueOf(it, today, now || new Date()) > 0, // 过期标记（布尔，旧版 Java optBoolean 直读也认）
           // 原始时间字段（v2.6.6）：Java 端每次重绘现算 ov（XjtWidgetUtil.ovOf 与 overdueOf 同口径），
           // 时间推移后旧快照也能红对——⟳ 刷新/系统 update 时 APP 不在场无需重推快照
           due: /^\d{4}-\d{2}-\d{2}$/.test(it.due || '') ? it.due : '',

@@ -41,13 +41,21 @@ public final class XjtWidgetUtil {
     // ---------- 深浅色主题（req9.1）：8 档背景 + 4 类主题色 ----------
 
     /**
-     * 系统当前是否深色（暗夜）模式。
+     * 当前是否深色（暗夜）模式（v2.8.0：跟随 APP 内手动浅/深/跟随系统设置）。
      * 小组件无法用 values-night 资源目录（RemoteViews 渲染由宿主桌面完成），
-     * 只能读应用自身配置，应用未跟随系统时以系统 uiMode 为准。
+     * 优先读 theme.js 经 AndroidBridge.setThemeMode 写入的 xj_prefs/theme_mode：
+     * dark=true / light=false / auto 或缺失 → 回退系统 uiMode。
      */
     public static boolean isNight(Context context) {
-        int mode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return mode == Configuration.UI_MODE_NIGHT_YES;
+        String mode = "";
+        try {
+            mode = context.getSharedPreferences("xj_prefs", Context.MODE_PRIVATE)
+                    .getString("theme_mode", "");
+        } catch (Exception ignored) { /* 读取异常回退系统 */ }
+        if ("dark".equals(mode)) return true;
+        if ("light".equals(mode)) return false;
+        int ui = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return ui == Configuration.UI_MODE_NIGHT_YES;
     }
 
     /**
@@ -100,25 +108,43 @@ public final class XjtWidgetUtil {
     }
 
     /**
-     * 四象限行过期判定（v2.6.6，与 memo-todo MT.remindState / widget-data.js overdueOf 同口径，改动三处同步）：
-     * 调用方先判 done；快照行带原始字段 due/tmode/st 时现算——时间推移后旧快照也能红对
+     * 四象限行过期判定（v2.8.0 统一口径，与 memo-todo MT.remindState / widget-data.js overdueOf 同口径，改动三处同步）：
+     * 调用方先判 done；判定标准：未完成 + 当前时间已超过提醒时间 = 过期。
+     * 快照行带原始字段 due/tmode/st 时现算——时间推移后旧快照也能红对
      * （⟳ 刷新/系统 30 分钟 update 重绘时 APP 可能不在场，静态 ov 布尔会过时）：
-     * due&gt;今天=未过期；due&lt;今天=过期；当天：全天或无时刻=整天不红，否则当前 HH:MM ≥ st 即过期。
-     * 无原始字段（旧版快照）回退快照 ov 布尔，JSON 兼容。
+     *   · 有合法 due：due&lt;今天=过期；due&gt;今天=未过期；当天：全天或无时刻=整天不红，否则当前 HH:MM ≥ st 即过期；
+     *   · 无 due 但有时间信息（tmode/st，如「每天 09:00」重复项、旧数据仅时刻项）：锚点今天，
+     *     非全天且有时刻且已过点=过期；全天/无时刻当天不红；
+     *   · 无任何时间字段（旧版快照）回退快照 ov（兼容布尔/数字 1/0/字符串——旧 JS 写数字 1，
+     *     Android optBoolean 对数字返回 false，曾导致旧快照永远不标红）。
      */
     public static boolean ovOf(JSONObject e) {
         String due = e.optString("due", "");
-        if (due.matches("\\d{4}-\\d{2}-\\d{2}")) {
-            String today = todayStr();
-            int c = due.compareTo(today);
-            if (c < 0) return true;
-            if (c > 0) return false;
-            if ("allday".equals(e.optString("tmode", ""))) return false;
-            String st = e.optString("st", "");
-            if (!st.matches("\\d{2}:\\d{2}")) return false;
-            return nowHHMM().compareTo(st) >= 0;
+        String tmode = e.optString("tmode", "");
+        String st = e.optString("st", "");
+        boolean stOk = st.matches("\\d{2}:\\d{2}");
+        if (!due.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            if (tmode.isEmpty() && !stOk) return ovFallback(e);
+            due = todayStr(); // 仅时间/重复项：锚点今天
         }
-        return e.optBoolean("ov", false);
+        String today = todayStr();
+        int c = due.compareTo(today);
+        if (c < 0) return true;
+        if (c > 0) return false;
+        if ("allday".equals(tmode) || !stOk) return false;
+        return nowHHMM().compareTo(st) >= 0;
+    }
+
+    /** 旧快照 ov 兜底：兼容 Boolean / 数字 1/0 / 字符串 "1"/"true"（JSON 兼容） */
+    private static boolean ovFallback(JSONObject e) {
+        Object ov = e.opt("ov");
+        if (ov instanceof Boolean) return (Boolean) ov;
+        if (ov instanceof Number) return ((Number) ov).intValue() != 0;
+        if (ov != null) {
+            String s = String.valueOf(ov).trim();
+            return "1".equals(s) || "true".equalsIgnoreCase(s);
+        }
+        return false;
     }
 
     // ---------- cfg 读取：一律 opt*，缺失/越界兜底，绝不因缺字段崩溃 ----------

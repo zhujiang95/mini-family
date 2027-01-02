@@ -585,7 +585,7 @@
 
   // ---------- 设置弹层（根入口 + 3 模块子弹窗：数据中心 dc / 版本更新 upd / 参数管理 param） ----------
   // 各子弹窗沿用原控件 id（inp-server/ota-*/sel-* 等），绑定与保存逻辑不变，仅入口分类。
-  const SET_SHEETS = ['dc-sheet', 'upd-sheet', 'param-sheet'];
+  const SET_SHEETS = ['dc-sheet', 'upd-sheet', 'param-sheet', 'verlog-sheet'];
 
   function showSettingsRoot() {
     SET_SHEETS.forEach(id => $(id).classList.add('hidden'));
@@ -1214,11 +1214,17 @@
     if (A.pre !== B.pre) return A.pre < B.pre ? -1 : 1;
     return 0;
   }
+  // 版本号主键校验：合法版本号（2.7.0 / 2.7.0-rc1）才可作为记录标识；
+  // 日期（2027-01-02）等非法值一律丢弃（v2.7.0 事故：whatsnewList[].v 被写成日期）
+  function verIsVer(v) {
+    return /^\d+(?:\.\d+)+(?:-[0-9A-Za-z.]+)?$/.test(String(v == null ? '' : v).trim());
+  }
   // 升序返回 (from, to] 区间的 [{v,t}]；from 为空视为全新安装 → 只取 to 本版说明
   function whatsnewInterval(list, fromV, toV) {
     if (!Array.isArray(list) || !list.length) return [];
-    if (!fromV) return list.filter(it => it && it.v && verCmpJs(it.v, toV) === 0).slice(0, 1);
-    const picked = list.filter(it => it && it.v &&
+    const valid = list.filter(it => it && verIsVer(it.v));
+    if (!fromV) return valid.filter(it => verCmpJs(it.v, toV) === 0).slice(0, 1);
+    const picked = valid.filter(it =>
       verCmpJs(it.v, fromV) > 0 && verCmpJs(it.v, toV) <= 0);
     picked.sort((a, b) => verCmpJs(a.v, b.v));
     return picked;
@@ -1238,10 +1244,100 @@
         const items = whatsnewInterval(manifest && manifest.whatsnewList, seg.from || '', seg.to);
         if (!items.length) return;
         $('wn-title').textContent = '本次更新内容（v' + seg.from + ' → v' + seg.to + '）';
-        $('wn-body').textContent = items.map(it => 'v' + it.v + '\n' + (it.t || '')).join('\n\n');
+        // 版本号为主标识，发布日期（如有）作为附属信息紧随其后
+        $('wn-body').textContent = items.map(it => 'v' + it.v + (it.d ? '（' + it.d + '）' : '') + '\n' + (it.t || '')).join('\n\n');
         $('wn-mask').classList.remove('hidden');
         $('wn-sheet').classList.remove('hidden');
       }).catch(() => { /* 拿不到更新清单则不弹 */ });
+  }
+
+  // ---------- 版本更新记录页（2027-01-02 v2.7.0）----------
+  // 与 What's new 区间弹窗互补：弹窗按 (from→to] 过滤只展示本次升级跨度差异；
+  // 记录页展示全部历史版本（版本号+发布日期+更新内容），点击任意版本展开详情，支持回溯，
+  // 不受弹窗区间过滤影响。数据源：version.json 的 whatsnewList（build-fpk 从
+  // fpk/whatsnew.txt 按版本段落解析，含发布日期 d——发版时 whatsnew.txt 顶部追加即自动进清单）。
+  // 拉取链：localStorage 持久缓存（xj_verlog_v1，离线可看）→ 同源 version.json（NAS 网页）；
+  // APK 内（AndroidBridge 存在）追加 NAS apiBase 的 version.json 远端合并（同版本远端优先），
+  // file:// 域相对 fetch 受限，APK 离线时按上次缓存展示。
+  const VERLOG_KEY = 'xj_verlog_v1';
+  // 清洗清单：丢弃 v 非法的脏记录（如旧版误把日期写成 v 的缓存），同版本去重（一版本一条）
+  function verlogClean(list) {
+    const map = new Map();
+    (Array.isArray(list) ? list : []).forEach(it => {
+      if (!it) return;
+      const v = String(it.v == null ? '' : it.v).trim().replace(/^[vV]/, '');
+      if (!verIsVer(v)) return;
+      map.set(v, { v: v, d: String(it.d || ''), t: String(it.t || '') });
+    });
+    return Array.from(map.values());
+  }
+  function verlogCache() {
+    let obj = { list: [] };
+    try { obj = JSON.parse(localStorage.getItem(VERLOG_KEY) || 'null') || { list: [] }; }
+    catch (e) { obj = { list: [] }; }
+    const raw = Array.isArray(obj.list) ? obj.list : [];
+    const clean = verlogClean(raw);
+    // 存量旧记录修正：缓存里有脏数据/重复时立即回写清洗后的清单
+    if (clean.length !== raw.length) {
+      try { localStorage.setItem(VERLOG_KEY, JSON.stringify({ list: clean, at: obj.at || Date.now() })); } catch (e) { /* 忽略 */ }
+    }
+    return { list: clean, at: obj.at || 0 };
+  }
+  // 合并：以版本号 v 为唯一主键并集（一版本一条记录），后写入覆盖先写入
+  // （调用方按「缓存在前、远端在后」排序即远端优先），verCmpJs 降序排列（最新版本在最上）
+  function verlogMerge(lists) {
+    const map = new Map();
+    lists.forEach(list => (list || []).forEach(it => {
+      if (!it) return;
+      const v = String(it.v == null ? '' : it.v).trim().replace(/^[vV]/, '');
+      if (!verIsVer(v)) return;
+      map.set(v, { v: v, d: String(it.d || ''), t: String(it.t || '') });
+    }));
+    return Array.from(map.values()).sort((a, b) => verCmpJs(b.v, a.v));
+  }
+  function verlogRender(list) {
+    const box = $('verlog-list');
+    if (!box) return;
+    if (!list.length) {
+      box.innerHTML = '<div class="verlog-empty">暂无版本记录（首次联网拉取到更新清单后可用，之后离线也能看）</div>';
+      return;
+    }
+    const cur = String(XJ.VERSION || '').replace(/^[vV]/, '');
+    box.innerHTML = list.map(it => {
+      const isCur = verCmpJs(it.v, cur) === 0;
+      return '<div class="verlog-item' + (isCur ? ' cur' : '') + '" data-v="' + esc(it.v) + '">' +
+        '<div class="verlog-head"><b>v' + esc(it.v) + '</b>' +
+        (it.d ? '<span class="verlog-date">' + esc(it.d) + '</span>' : '') +
+        (isCur ? '<span class="verlog-badge">当前版本</span>' : '') +
+        '<span class="verlog-arrow">›</span></div>' +
+        '<pre class="verlog-body">' + esc(it.t || '（无更新说明）') + '</pre>' +
+        '</div>';
+    }).join('');
+  }
+  function verlogLoad() {
+    const st = $('verlog-status');
+    const cached = verlogCache();
+    const cachedList = Array.isArray(cached.list) ? cached.list : [];
+    verlogRender(cachedList.length ? verlogMerge([cachedList]) : []); // 先按缓存渲染（离线可看）
+    const jobs = [fetch('version.json?t=' + Date.now()).then(r => r.ok ? r.json() : Promise.reject(new Error('no manifest')))];
+    if (window.AndroidBridge) { // APK：追加 NAS 最新清单
+      jobs.push(fetch(apiBase() + '/version.json?t=' + Date.now()).then(r => r.ok ? r.json() : Promise.reject(new Error('nas no manifest'))));
+    }
+    Promise.allSettled(jobs).then(rs => {
+      const fetched = rs
+        .filter(r => r.status === 'fulfilled' && r.value && Array.isArray(r.value.whatsnewList))
+        .map(r => r.value.whatsnewList);
+      if (fetched.length) {
+        const merged = verlogMerge([cachedList].concat(fetched)); // 远端清单覆盖缓存同版本条目
+        try { localStorage.setItem(VERLOG_KEY, JSON.stringify({ list: merged, at: Date.now() })); } catch (e) { /* 忽略 */ }
+        verlogRender(merged);
+        if (st) st.textContent = '共 ' + merged.length + ' 个版本，点版本号展开更新详情';
+      } else if (st) {
+        st.textContent = cachedList.length
+          ? '离线展示上次拉取的清单（共 ' + cachedList.length + ' 个版本）'
+          : '未能获取版本清单，请检查网络后重开本页';
+      }
+    });
   }
 
   function otaPoll() {
@@ -1328,6 +1424,25 @@
     });
     const win = $('ota-window');
     if (win) win.addEventListener('change', otaPolicySave);
+    // 版本更新记录页（v2.7.0）：入口在版本更新 sheet 顶部；返回键回版本更新页（.sheet-back
+    // 会被 init 统一绑到设置根页，此处必须用独立 class 避免双绑定）；列表行点按手风琴展开
+    const bvl = $('btn-verlog-open');
+    if (bvl) bvl.addEventListener('click', () => { openSetSheet('verlog-sheet'); verlogLoad(); });
+    const vbk = $('verlog-back');
+    if (vbk) vbk.addEventListener('click', () => openSetSheet('upd-sheet'));
+    const vls = $('verlog-list');
+    if (vls) vls.addEventListener('click', e => {
+      const head = e.target.closest('.verlog-head');
+      if (head && head.parentElement) head.parentElement.classList.toggle('open');
+    });
+    // What's new 弹窗补「全部版本记录」直达（弹窗只看本次跨度，完整历史从这里进）
+    const wall = $('wn-all');
+    if (wall) wall.addEventListener('click', () => {
+      closeWhatsnew();
+      openSettings();
+      openSetSheet('verlog-sheet');
+      verlogLoad();
+    });
     bindRemote();   // 远程更新区（NAS 网页=授权码展示；APP/跨源=输入框+三档触发按钮）
     otaStateBoot(); // 策略回显 + 新版本提示 + 自检结果 + 检测时间 + 任务接管
     otaTokenInit(); // 授权码环境初始化

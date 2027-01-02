@@ -89,21 +89,35 @@ if ($ApkVerName -and $ApkVerCode) {
     if (Test-Path $WhatsnewPath) {
       $WnText = ((Get-Content $WhatsnewPath -Raw -Encoding UTF8) -replace "`r`n", "`n").Trim()
       if ($WnText) {
-        # whatsnew.txt 按 fpk 版本分段（vX.Y.Z 标题 + · 条目）解析进 version.json：
-        #   whatsnewList = 全部版本段落 [{v,t}]（APK/网页 What's new 弹窗按升级区间过滤展示）
+        # whatsnew.txt 按 fpk 版本分段（vX.Y.Z（YYYY-MM-DD） 标题 + · 条目）解析进 version.json：
+        #   whatsnewList = 全部版本段落 [{v,d,t}]（APK/网页 What's new 弹窗按升级区间过滤展示；
+        #                  版本更新记录页展示全部历史；d 为发布日期，旧端忽略未知键完全兼容）
         #   whatsnew     = 当前 fpk 版本段落（legacy 字段：旧 APK 弹窗只看当前版说明，向后兼容；
         #                  旧实现是整文件原文，弹窗一次性滚出全部历史——v2.6.0 修复）
         $WnSections = New-Object System.Collections.ArrayList
         $WnCur = $null
+        $WnSeen = @{}
         foreach ($line in ($WnText -split "`n")) {
           if ($line -match '^v(\d+(?:\.\d+)+)') {
-            $WnCur = @{ v = $Matches[1]; t = (New-Object System.Collections.ArrayList) }
+            # 注意：PowerShell 的 $Matches 是全局自动变量，第二条日期 -match 会覆盖它，
+            # 必须先取出段键版本号再匹配日期（否则 whatsnewList[].v 会写成日期——v2.7.0 事故根因）
+            $v = $Matches[1]
+            if ($v -notmatch '^\d+(\.\d+)+$') { throw "whatsnew.txt 版本段标题非法: $line" }
+            if ($WnSeen.ContainsKey($v)) { throw "whatsnew.txt 存在重复版本段: v$v" }
+            $WnSeen[$v] = $true
+            $d = if ($line -match '(\d{4}-\d{2}-\d{2})') { $Matches[1] } else { '' }
+            $WnCur = @{ v = $v; d = $d; t = (New-Object System.Collections.ArrayList) }
             [void]$WnSections.Add($WnCur)
           } elseif ($null -ne $WnCur -and $line.Trim()) {
             [void]$WnCur.t.Add($line.TrimEnd())
           }
         }
-        $WnList = @($WnSections | ForEach-Object { @{ v = $_.v; t = (($_.t -join "`n")).Trim() } })
+        $WnList = @($WnSections | ForEach-Object {
+          $it = @{ v = $_.v; t = (($_.t -join "`n")).Trim() }
+          if ($_.d) { $it.d = $_.d }
+          $it
+        })
+        if ($WnList.Count -eq 0) { throw "whatsnew.txt 未解析到任何版本段" }
         if ($WnList.Count -gt 0) { $Obj.whatsnewList = $WnList }
         $WnCurSec = @($WnSections | Where-Object { $_.v -eq $FpkVer } | Select-Object -First 1)
         if ($WnCurSec) { $Obj.whatsnew = (($WnCurSec.t -join "`n")).Trim() } else { $Obj.whatsnew = $WnText }
